@@ -43,6 +43,7 @@ export interface Admin {
   id: string;
   email: string;
   must_change_password: boolean;
+  mfa_enabled?: boolean;
 }
 
 export interface Pool {
@@ -184,6 +185,8 @@ export interface AppUser {
   pool_name: string | null;
   status: string;
   email_verified: boolean;
+  /** Two-step sign-in is on for this account. */
+  mfa_enabled?: boolean;
 }
 
 export type Outcome = "success" | "warning" | "error";

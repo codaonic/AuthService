@@ -107,6 +107,47 @@
   </form>
 </div>
 
+<div class="account-section" id="mfa">
+  <h2 class="account-section__title">Two-step sign-in</h2>
+  {% if recovery_codes %}
+  <p style="font-size:13.5px; margin:0 0 10px;"><strong>Save these recovery codes now.</strong> Each works once if you lose your phone. They won't be shown again.</p>
+  <pre class="recovery-codes">{% for c in recovery_codes %}{{ c }}
+{% endfor %}</pre>
+  {% endif %}
+
+  {% if mfa_enabled %}
+  <p style="color:var(--color-text-secondary); font-size:13.5px; margin:0 0 12px;">
+    On. You enter a code from your authenticator app when you sign in. {{ recovery_left }} recovery code{{ "" if recovery_left == 1 else "s" }} left.
+  </p>
+  <details class="account-details">
+    <summary>Turn off or get new recovery codes</summary>
+    <form method="post" action="/account/mfa/recovery-codes" class="form" style="gap:10px; margin-top:12px;">
+      <input type="password" name="current_password" required autocomplete="current-password" placeholder="Current password" aria-label="Current password">
+      <button type="submit" class="btn btn--secondary btn--block">Get new recovery codes</button>
+    </form>
+    <form method="post" action="/account/mfa/disable" class="form" style="gap:10px; margin-top:12px;">
+      <input type="password" name="current_password" required autocomplete="current-password" placeholder="Current password" aria-label="Current password">
+      <input type="text" name="code" required autocomplete="one-time-code" placeholder="Code or recovery code" aria-label="Authentication code">
+      <button type="submit" class="btn btn--secondary btn--block">Turn off two-step sign-in</button>
+    </form>
+  </details>
+  {% elif mfa_setup %}
+  <p style="font-size:13.5px; margin:0 0 10px;">Scan this with your authenticator app, then enter the 6-digit code it shows.</p>
+  <div class="mfa-qr">{{ mfa_setup.qr | safe }}</div>
+  <p style="color:var(--color-text-secondary); font-size:12.5px; margin:8px 0 12px;">Can't scan? Enter this key: <code>{{ mfa_setup.secret }}</code></p>
+  <form method="post" action="/account/mfa/enable" class="form" style="gap:10px;">
+    <input type="text" name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-label="Code from your app" autofocus>
+    <button type="submit" class="btn btn--primary btn--block">Turn on</button>
+  </form>
+  {% else %}
+  <p style="color:var(--color-text-secondary); font-size:13.5px; margin:0 0 12px;">Off. Add a code from an authenticator app to every sign-in.</p>
+  <form method="post" action="/account/mfa/setup" class="form" style="gap:10px;">
+    <input type="password" name="current_password" required autocomplete="current-password" placeholder="Current password" aria-label="Current password">
+    <button type="submit" class="btn btn--primary btn--block">Set up two-step sign-in</button>
+  </form>
+  {% endif %}
+</div>
+
 <div class="account-section">
   <h2 class="account-section__title">Signed-in devices</h2>
   {% if sessions %}

@@ -519,6 +519,19 @@ function AccountCard({
     show(emailed ? `Verification link emailed to ${u.email}` : "Email isn't sending, so the link is on the Dashboard");
   };
 
+  const resetMfa = () =>
+    confirm({
+      title: `Reset two-step sign-in for ${u.email}?`,
+      description: "For someone who lost their phone and recovery codes. They're signed out everywhere and can set it up again.",
+      danger: true,
+      confirmLabel: "Reset",
+      onConfirm: async () => {
+        await api.post(`/users/${u.id}/reset-mfa`);
+        onUpdated({ ...u, mfa_enabled: false });
+        show(`Two-step sign-in reset for ${u.email}`);
+      },
+    });
+
   const signOut = async () => {
     await api.post(`/users/${u.id}/sign-out`);
     show(`${u.email} was signed out everywhere`);
@@ -622,6 +635,11 @@ function AccountCard({
           <button type="button" className="btn btn--secondary" onClick={sendReset}>
             Send password reset
           </button>
+          {u.mfa_enabled && (
+            <button type="button" className="btn btn--secondary" onClick={resetMfa}>
+              Reset two-step sign-in
+            </button>
+          )}
           <button type="button" className="btn btn--secondary" onClick={signOut}>
             Sign out everywhere
           </button>

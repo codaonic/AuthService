@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import client_ip, log_event, record_failed_login
-from app.auth.mfa import verify_totp
+from app.auth.mfa import check_code, use_recovery_code
 from app.auth.password_reset import create_email_verification_token
 from app.auth.identity import accounts_for_email, normalize_email
 from app.auth.teams import has_app_access
@@ -169,6 +169,21 @@ async def _get_flow_client(db: AsyncSession, redis: Redis, flow_id: str) -> Clie
     if client_id is None:
         raise HTTPException(400, "invalid_request: expired or unknown flow")
     return await _load_client(db, client_id)
+
+
+async def second_factor_ok(db: AsyncSession, redis: Redis, user: User, code: str) -> bool:
+    """An authenticator code (each works once) or one of the recovery codes."""
+    if not code.strip():
+        return False
+    if await check_code(redis, f"user:{user.id}", user.mfa_secret, code):
+        return True
+    remaining = use_recovery_code(user.mfa_recovery_codes, code)
+    if remaining is None:
+        return False
+    user.mfa_recovery_codes = remaining
+    await db.commit()
+    log_event("mfa_recovery_code_used", user_id=str(user.id), remaining=len(remaining))
+    return True
 
 
 SUPPORTED_PROMPTS = {"none", "login", "consent", "select_account"}
@@ -426,7 +441,7 @@ async def login(
             status_code=401,
         )
 
-    if user.mfa_secret and not verify_totp(user.mfa_secret, totp_code):
+    if user.mfa_secret and not await second_factor_ok(db, redis, user, totp_code):
         if totp_code:  # a blank code is just the prompt for one, not a guess
             await record_login_failure(redis, email, client_ip(request))
         await _record_login_failure(redis, email, request, client.client_id, "invalid_mfa_code")

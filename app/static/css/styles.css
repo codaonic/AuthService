@@ -869,3 +869,30 @@ body.embed {
   font-weight: 600;
   color: var(--color-text);
 }
+
+/* Two-step sign-in on the account page */
+.mfa-qr svg {
+  display: block;
+  width: 180px;
+  height: 180px;
+  padding: 8px;
+  background: #fff;
+  border-radius: 8px;
+}
+
+.recovery-codes {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--color-surface-2, #f1f5f9);
+  font-size: 14px;
+  line-height: 1.7;
+  columns: 2;
+  user-select: all;
+}
+
+.account-details > summary {
+  cursor: pointer;
+  font-size: 13.5px;
+  color: var(--color-primary);
+}

@@ -3774,3 +3774,25 @@ button.breakdown__row.is-selected {
     gap: 2px;
   }
 }
+
+/* Two-step sign-in */
+.mfa-qr svg {
+  display: block;
+  width: 168px;
+  height: 168px;
+  padding: 8px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.recovery-codes {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 13px;
+  line-height: 1.7;
+  columns: 2;
+  user-select: all;
+}

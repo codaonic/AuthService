@@ -10,6 +10,9 @@ export function Login() {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // Shown once the password is right and two-step sign-in is on.
+  const [needsCode, setNeedsCode] = useState(false);
+  const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -18,11 +21,15 @@ export function Login() {
     setSubmitting(true);
     setError(null);
     try {
-      const admin = await api.post<Admin>("/login", { email, password });
+      const admin = await api.post<Admin>("/login", { email, password, code });
       setAdmin(admin);
       navigate("/admin");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Something went wrong");
+      if (err instanceof ApiError && err.message === "mfa_required") {
+        setNeedsCode(true);
+      } else {
+        setError(err instanceof ApiError ? err.message : "Something went wrong");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -60,6 +67,21 @@ export function Login() {
               onChange={(e) => setPassword(e.target.value)}
             />
           </div>
+          {needsCode && (
+            <div className="field">
+              <label htmlFor="code">Code from your authenticator app</label>
+              <input
+                id="code"
+                required
+                autoFocus
+                autoComplete="one-time-code"
+                placeholder="000000"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+              />
+              <span className="field__hint">Or a recovery code.</span>
+            </div>
+          )}
           <button type="submit" className="btn btn--primary btn--block" disabled={submitting}>
             {submitting ? "Signing in…" : "Sign in"}
           </button>

@@ -67,6 +67,8 @@ class User(Base):
     phone: Mapped[str | None] = mapped_column(String, nullable=True)
     password_hash: Mapped[str] = mapped_column(String)
     mfa_secret: Mapped[str | None] = mapped_column(String, nullable=True)
+    # SHA-256 hashes of unused recovery codes, for when the phone is lost.
+    mfa_recovery_codes: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String, default="active")
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -181,6 +183,9 @@ class AdminUser(Base):
     email: Mapped[str] = mapped_column(String, unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Two-step sign-in for the console (TOTP), and its unused recovery codes.
+    mfa_secret: Mapped[str | None] = mapped_column(String, nullable=True)
+    mfa_recovery_codes: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

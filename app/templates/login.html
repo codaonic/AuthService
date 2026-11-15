@@ -61,8 +61,9 @@
 
   {% if show_totp %}
   <div class="field">
-    <label for="totp_code">Authentication code</label>
-    <input id="totp_code" class="input--otp" type="text" name="totp_code" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="000000" required autofocus>
+    <label for="totp_code">Code from your authenticator app</label>
+    <input id="totp_code" class="input--otp" type="text" name="totp_code" maxlength="20" autocomplete="one-time-code" placeholder="000000" required autofocus>
+    <span class="field__hint">Lost your phone? Enter one of your recovery codes.</span>
   </div>
   {% endif %}
 

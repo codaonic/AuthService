@@ -20,6 +20,7 @@ from app.auth.identity import email_taken, emails_clashing_on_join, normalize_em
 from app.auth.teams import has_app_access
 from app.oidc.backchannel import check_logout_uri
 from app.oidc.id_token import RESERVED_CLAIMS
+from app.auth import mfa
 from app.auth.lockout import clear_failures, is_locked, record_failure
 from app.auth.password_reset import create_email_verification_token, create_password_reset_token
 from app.auth.passwords import hash_password_async, verify_password_async
@@ -79,7 +80,24 @@ async def require_admin(
 
 
 def _admin_json(admin: AdminUser) -> dict:
-    return {"id": str(admin.id), "email": admin.email, "must_change_password": admin.must_change_password}
+    return {
+        "id": str(admin.id),
+        "email": admin.email,
+        "must_change_password": admin.must_change_password,
+        "mfa_enabled": bool(admin.mfa_secret),
+    }
+
+
+async def _admin_second_factor(db: AsyncSession, redis: Redis, admin: AdminUser, code: str) -> bool:
+    if await mfa.check_code(redis, f"admin:{admin.id}", admin.mfa_secret, code):
+        return True
+    remaining = mfa.use_recovery_code(admin.mfa_recovery_codes, code)
+    if remaining is None:
+        return False
+    admin.mfa_recovery_codes = remaining
+    await db.commit()
+    log_event("admin_mfa_recovery_code_used", admin_id=str(admin.id), remaining=len(remaining))
+    return True
 
 
 async def _client_with_pool(db: AsyncSession, client_id: str) -> tuple[Client, str]:
@@ -212,6 +230,7 @@ def _user_json(user: User, client_name: str | None, pool_name: str | None) -> di
         "pool_name": pool_name or None,
         "status": user.status,
         "email_verified": user.email_verified,
+        "mfa_enabled": bool(user.mfa_secret),
     }
 
 
@@ -312,6 +331,8 @@ async def api_setup(
 class LoginBody(BaseModel):
     email: str
     password: str
+    # Only when two-step sign-in is on: an authenticator or recovery code.
+    code: str = ""
 
 
 @router.post("/login")
@@ -341,6 +362,14 @@ async def api_login(
                 email=body.email, ip=ip,
             )
         raise HTTPException(401, "Invalid email or password")
+
+    if admin.mfa_secret:
+        if not body.code.strip():
+            raise HTTPException(401, "mfa_required")
+        if not await _admin_second_factor(db, redis, admin, body.code):
+            await record_failure(redis, "admin", body.email)
+            log_event("admin_login_failure", level=logging.WARNING, email=body.email, ip=client_ip(request), reason="invalid_mfa_code")
+            raise HTTPException(401, "That code didn't match")
 
     await clear_failures(redis, "admin", body.email)
     log_event("admin_login_success", admin_id=str(admin.id), ip=client_ip(request))
@@ -1897,3 +1926,123 @@ async def api_access_review(client_id: str, admin: AdminUser = Depends(require_a
             }
         )
     return {"client_id": client_id, "restricted": client.restrict_access, "people": rows}
+
+
+# --- Two-step sign-in for admins ---
+
+
+class PasswordBody(BaseModel):
+    current_password: str
+
+
+class CodeBody(BaseModel):
+    code: str
+
+
+class DisableMfaBody(BaseModel):
+    current_password: str
+    code: str
+
+
+async def _check_admin_password(redis: Redis, admin: AdminUser, password: str) -> None:
+    if await is_locked(redis, "admin", admin.email):
+        raise HTTPException(429, "Too many failed attempts. Try again in a few minutes.")
+    if not await verify_password_async(password, admin.password_hash):
+        await record_failure(redis, "admin", admin.email)
+        raise HTTPException(400, "Current password is incorrect")
+
+
+@router.get("/account/mfa")
+async def api_admin_mfa(admin: AdminUser = Depends(require_admin)):
+    return {"enabled": bool(admin.mfa_secret), "recovery_left": len(admin.mfa_recovery_codes or [])}
+
+
+@router.post("/account/mfa/setup")
+async def api_admin_mfa_setup(
+    body: PasswordBody, admin: AdminUser = Depends(require_admin), redis: Redis = Depends(get_redis)
+):
+    if admin.mfa_secret:
+        raise HTTPException(400, "Two-step sign-in is already on")
+    await _check_admin_password(redis, admin, body.current_password)
+    secret = await mfa.start_setup(redis, f"admin:{admin.id}")
+    uri = mfa.provisioning_uri(secret, admin.email, f"{get_settings().webauthn_rp_name} admin")
+    return {"secret": secret, "qr_svg": mfa.qr_svg(uri)}
+
+
+@router.post("/account/mfa/enable")
+async def api_admin_mfa_enable(
+    body: CodeBody,
+    admin: AdminUser = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+):
+    owner = f"admin:{admin.id}"
+    secret = await mfa.pending_secret(redis, owner)
+    if admin.mfa_secret or not secret:
+        raise HTTPException(400, "Start the setup again")
+    if not await mfa.check_code(redis, owner, secret, body.code):
+        await record_failure(redis, "admin", admin.email)
+        raise HTTPException(400, "That code didn't match. Try the newest one.")
+    codes, hashes = mfa.new_recovery_codes()
+    admin.mfa_secret, admin.mfa_recovery_codes = secret, hashes
+    await db.commit()
+    await mfa.finish_setup(redis, owner)
+    log_event("admin_mfa_enabled", admin_id=str(admin.id))
+    return {"recovery_codes": codes}
+
+
+@router.post("/account/mfa/disable")
+async def api_admin_mfa_disable(
+    body: DisableMfaBody,
+    admin: AdminUser = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+):
+    if not admin.mfa_secret:
+        return {"enabled": False}
+    await _check_admin_password(redis, admin, body.current_password)
+    if not await _admin_second_factor(db, redis, admin, body.code):
+        await record_failure(redis, "admin", admin.email)
+        raise HTTPException(400, "That code didn't match")
+    admin.mfa_secret, admin.mfa_recovery_codes = None, None
+    await db.commit()
+    log_event("admin_mfa_disabled", level=logging.WARNING, admin_id=str(admin.id))
+    return {"enabled": False}
+
+
+@router.post("/account/mfa/recovery-codes")
+async def api_admin_mfa_recovery_codes(
+    body: PasswordBody,
+    admin: AdminUser = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+):
+    if not admin.mfa_secret:
+        raise HTTPException(400, "Two-step sign-in is off")
+    await _check_admin_password(redis, admin, body.current_password)
+    codes, hashes = mfa.new_recovery_codes()
+    admin.mfa_recovery_codes = hashes
+    await db.commit()
+    log_event("admin_mfa_recovery_codes_renewed", admin_id=str(admin.id))
+    return {"recovery_codes": codes}
+
+
+@router.post("/users/{user_id}/reset-mfa")
+async def api_reset_user_mfa(
+    user_id: str,
+    admin: AdminUser = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+):
+    """For someone who lost their phone and their recovery codes."""
+    await bypass_tenant_rls(db)
+    user = await db.get(User, uuid.UUID(user_id))
+    if user is None:
+        raise HTTPException(404, "unknown_user")
+    user.mfa_secret, user.mfa_recovery_codes = None, None
+    await db.commit()
+    # Anyone holding their sessions shouldn't keep them past a reset.
+    await revoke_all_sessions_for_user(redis, str(user.id))
+    await revoke_all_refresh_tokens_for_user(db, redis, str(user.id))
+    log_event("user_mfa_reset", level=logging.WARNING, user_id=user_id, email=user.email, admin_id=str(admin.id))
+    return {"mfa_enabled": False}
