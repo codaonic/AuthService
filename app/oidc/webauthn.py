@@ -15,7 +15,12 @@ from webauthn import (
     verify_authentication_response,
     verify_registration_response,
 )
-from webauthn.helpers.structs import PublicKeyCredentialDescriptor, UserVerificationRequirement
+from webauthn.helpers.structs import (
+    AuthenticatorSelectionCriteria,
+    PublicKeyCredentialDescriptor,
+    ResidentKeyRequirement,
+    UserVerificationRequirement,
+)
 
 from app.audit import client_ip, log_event
 from app.auth.lockout import login_locked, record_login_failure
@@ -101,7 +106,9 @@ async def webauthn_login_options(
         allow_credentials=[
             PublicKeyCredentialDescriptor(id=c.credential_id, transports=c.transports) for c in credentials
         ],
-        user_verification=UserVerificationRequirement.PREFERRED,
+        # A passkey replaces the password and the second factor, so the
+        # device must check a PIN or biometric too.
+        user_verification=UserVerificationRequirement.REQUIRED,
     )
     await store_authentication_challenge(redis, flow_id, options.challenge)
 
@@ -146,7 +153,7 @@ async def webauthn_login_verify(
             expected_origin=origin,
             credential_public_key=stored.public_key,
             credential_current_sign_count=stored.sign_count,
-            require_user_verification=False,
+            require_user_verification=True,
         )
     except Exception as exc:
         raise HTTPException(400, "Passkey verification failed") from exc
@@ -194,6 +201,7 @@ async def _account_context(request: Request, db: AsyncSession, redis: Redis, use
     sessions = await list_sessions_for_user(redis, str(user.id))
     current_session_id = request.cookies.get(settings.session_cookie_name)
     from app.oidc.account_apps import MESSAGES, managed_teams, signed_in_apps
+    from app.oidc.account_mfa import setup_context
 
     kind, text = MESSAGES.get(request.query_params.get("msg", ""), (None, None))
 
@@ -204,6 +212,8 @@ async def _account_context(request: Request, db: AsyncSession, redis: Redis, use
         "current_session_id": current_session_id,
         "apps": await signed_in_apps(db, user),
         "teams": await managed_teams(db, user),
+        **(await setup_context(redis, user)),
+        "recovery_codes": None,
         # A fixed message from the team and app forms, which redirect here.
         "error": text if kind == "error" else None,
         "success": text if kind == "success" else None,
@@ -338,6 +348,10 @@ async def webauthn_register_options(
         user_id=user.id.bytes,
         user_name=user.email,
         exclude_credentials=[PublicKeyCredentialDescriptor(id=c.credential_id) for c in existing],
+        authenticator_selection=AuthenticatorSelectionCriteria(
+            resident_key=ResidentKeyRequirement.PREFERRED,
+            user_verification=UserVerificationRequirement.REQUIRED,
+        ),
     )
     await store_registration_challenge(redis, str(user.id), options.challenge)
 
@@ -367,7 +381,7 @@ async def webauthn_register_verify(
             expected_challenge=challenge,
             expected_rp_id=rp_id,
             expected_origin=origin,
-            require_user_verification=False,
+            require_user_verification=True,
         )
     except Exception as exc:
         raise HTTPException(400, "Passkey registration failed") from exc

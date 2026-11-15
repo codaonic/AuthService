@@ -17,8 +17,13 @@ implementation surveyed as of 2026-09, but could still shift before it's
 finalized.
 """
 
+import asyncio
+import ipaddress
+import json
 import logging
+import socket
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import HTTPException
@@ -26,6 +31,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import log_event
+from app.config import get_settings
 from app.db.models import Client
 from app.oidc.scope import self_registration_scope
 
@@ -38,6 +44,44 @@ FETCH_TIMEOUT_SECONDS = 5.0
 # client's own metadata realistically changes. Worth revisiting if that
 # proves wrong in practice.
 CACHE_TTL_SECONDS = 60 * 60
+MAX_DOCUMENT_BYTES = 64 * 1024
+
+
+async def _check_fetchable(url: str) -> None:
+    """Refuse URLs that would make this server fetch something internal
+    (SSRF): only public https hosts, no credentials, a real path."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise HTTPException(400, "invalid_client: client_id must be an https URL")
+    if parts.path in ("", "/") or parts.fragment:
+        raise HTTPException(400, "invalid_client: client_id must have a path and no fragment")
+    if parts.port not in (None, 443):
+        raise HTTPException(400, "invalid_client: client_id must use the standard https port")
+    if get_settings().cimd_allow_private_hosts:
+        return
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(parts.hostname, 443, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise HTTPException(400, "invalid_client: client_id host can't be resolved") from exc
+    for info in infos:
+        if not ipaddress.ip_address(info[4][0]).is_global:
+            raise HTTPException(400, "invalid_client: client_id must point to a public host")
+
+
+async def _fetch_document(url: str) -> dict:
+    """GET the document: no redirects, at most MAX_DOCUMENT_BYTES."""
+    async with httpx.AsyncClient(timeout=FETCH_TIMEOUT_SECONDS, follow_redirects=False) as http:
+        async with http.stream("GET", url, headers={"Accept": "application/json"}) as resp:
+            resp.raise_for_status()
+            body = b""
+            async for chunk in resp.aiter_bytes():
+                body += chunk
+                if len(body) > MAX_DOCUMENT_BYTES:
+                    raise ValueError("document too large")
+    doc = json.loads(body)
+    if not isinstance(doc, dict):
+        raise ValueError("document is not a JSON object")
+    return doc
 
 
 def is_cimd_client_id(client_id: str) -> bool:
@@ -71,11 +115,9 @@ async def resolve_cimd_client(db: AsyncSession, client_id: str) -> Client:
     if existing is not None and not _is_stale(existing):
         return existing
 
+    await _check_fetchable(client_id)
     try:
-        async with httpx.AsyncClient(timeout=FETCH_TIMEOUT_SECONDS) as http:
-            resp = await http.get(client_id)
-            resp.raise_for_status()
-            doc = resp.json()
+        doc = await _fetch_document(client_id)
     except (httpx.HTTPError, ValueError) as exc:
         if existing is not None:
             # Serve the stale cache rather than hard-failing every login

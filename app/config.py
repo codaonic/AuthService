@@ -160,6 +160,9 @@ class Settings(BaseSettings):
     # FastAPI's interactive API docs at /docs, /redoc and /openapi.json.
     # Handy locally; set API_DOCS_ENABLED=false on a public deployment.
     api_docs_enabled: bool = True
+    # Let CIMD client IDs point at private or loopback hosts. Development only:
+    # in production this would let anyone make the server fetch internal URLs.
+    cimd_allow_private_hosts: bool = False
 
 
 @lru_cache

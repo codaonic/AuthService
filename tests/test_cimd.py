@@ -12,36 +12,27 @@ REDIRECT_URI = "https://client.example.com/callback"
 RESOURCE = "https://api.example.com"
 
 
-class _FakeResponse:
-    def __init__(self, json_data, status_code=200):
-        self._json = json_data
-        self.status_code = status_code
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise httpx.HTTPStatusError("error", request=None, response=self)
-
-    def json(self):
-        return self._json
-
-
 def _fake_httpx_client(doc, call_counter):
-    class _FakeAsyncClient:
-        def __init__(self, *args, **kwargs):
-            pass
+    """Stands in for the document fetch."""
 
-        async def __aenter__(self):
-            return self
+    async def fetch(url):
+        call_counter["n"] += 1
+        assert url == CLIENT_URL
+        return doc
 
-        async def __aexit__(self, *args):
-            return False
+    return fetch
 
-        async def get(self, url):
-            call_counter["n"] += 1
-            assert url == CLIENT_URL
-            return _FakeResponse(doc)
 
-    return _FakeAsyncClient
+@pytest.fixture(autouse=True)
+def _no_dns(monkeypatch):
+    # Tests use example.com hosts; skip resolving them (the SSRF checks are
+    # tested on their own below).
+    from app.config import get_settings
+
+    monkeypatch.setenv("CIMD_ALLOW_PRIVATE_HOSTS", "true")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 def _valid_doc(**overrides):
@@ -58,7 +49,7 @@ def _valid_doc(**overrides):
 @pytest.mark.asyncio
 async def test_cimd_client_resolves_and_registers_on_first_use(client, db_session, monkeypatch):
     calls = {"n": 0}
-    monkeypatch.setattr("app.oidc.cimd.httpx.AsyncClient", _fake_httpx_client(_valid_doc(), calls))
+    monkeypatch.setattr("app.oidc.cimd._fetch_document", _fake_httpx_client(_valid_doc(), calls))
     await create_resource(db_session, resource_id=RESOURCE)
 
     resp = await client.get(
@@ -86,7 +77,7 @@ async def test_cimd_client_resolves_and_registers_on_first_use(client, db_sessio
 async def test_cimd_rejects_document_whose_client_id_does_not_match_url(client, db_session, monkeypatch):
     calls = {"n": 0}
     monkeypatch.setattr(
-        "app.oidc.cimd.httpx.AsyncClient",
+        "app.oidc.cimd._fetch_document",
         _fake_httpx_client(_valid_doc(client_id="https://someone-else.example.com/doc.json"), calls),
     )
     await create_resource(db_session, resource_id=RESOURCE)
@@ -108,7 +99,7 @@ async def test_cimd_rejects_document_whose_client_id_does_not_match_url(client, 
 @pytest.mark.asyncio
 async def test_cimd_client_is_cached_and_not_refetched_within_ttl(client, db_session, monkeypatch):
     calls = {"n": 0}
-    monkeypatch.setattr("app.oidc.cimd.httpx.AsyncClient", _fake_httpx_client(_valid_doc(), calls))
+    monkeypatch.setattr("app.oidc.cimd._fetch_document", _fake_httpx_client(_valid_doc(), calls))
     await create_resource(db_session, resource_id=RESOURCE)
 
     params = {
@@ -129,7 +120,7 @@ async def test_cimd_client_is_cached_and_not_refetched_within_ttl(client, db_ses
 @pytest.mark.asyncio
 async def test_cimd_full_flow_issues_a_token(client, db_session, monkeypatch):
     calls = {"n": 0}
-    monkeypatch.setattr("app.oidc.cimd.httpx.AsyncClient", _fake_httpx_client(_valid_doc(), calls))
+    monkeypatch.setattr("app.oidc.cimd._fetch_document", _fake_httpx_client(_valid_doc(), calls))
     await create_resource(db_session, resource_id=RESOURCE)
     await create_user(db_session, email="alice@example.com", password="pw-12345!")
 
@@ -176,7 +167,7 @@ async def test_cimd_client_rejects_a_client_secret(client, db_session, monkeypat
     """CIMD clients are always public -- sending a secret should be rejected,
     not silently accepted."""
     calls = {"n": 0}
-    monkeypatch.setattr("app.oidc.cimd.httpx.AsyncClient", _fake_httpx_client(_valid_doc(), calls))
+    monkeypatch.setattr("app.oidc.cimd._fetch_document", _fake_httpx_client(_valid_doc(), calls))
     await create_resource(db_session, resource_id=RESOURCE)
 
     resp = await client.post(
@@ -191,3 +182,66 @@ async def test_cimd_client_rejects_a_client_secret(client, db_session, monkeypat
         },
     )
     assert resp.status_code == 401
+
+
+# --- SSRF protection ---
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://127.0.0.1/client.json",
+        "https://10.0.0.5/client.json",
+        "https://169.254.169.254/latest/meta-data",
+        "https://[::1]/client.json",
+    ],
+)
+async def test_cimd_refuses_internal_hosts(url, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.config import get_settings
+    from app.oidc.cimd import _check_fetchable
+
+    monkeypatch.setenv("CIMD_ALLOW_PRIVATE_HOSTS", "false")
+    get_settings.cache_clear()
+    with pytest.raises(HTTPException):
+        await _check_fetchable(url)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url",
+    ["http://client.example.com/c.json", "https://client.example.com", "https://client.example.com:8443/c.json", "https://u:p@client.example.com/c.json"],
+)
+async def test_cimd_refuses_malformed_client_ids(url):
+    from fastapi import HTTPException
+
+    from app.oidc.cimd import _check_fetchable
+
+    with pytest.raises(HTTPException):
+        await _check_fetchable(url)
+
+
+@pytest.mark.asyncio
+async def test_cimd_document_size_is_capped(monkeypatch):
+    import functools
+
+    from app.oidc import cimd
+
+    big = httpx.MockTransport(lambda r: httpx.Response(200, content=b"{" + b" " * (cimd.MAX_DOCUMENT_BYTES + 10) + b"}"))
+    monkeypatch.setattr(cimd.httpx, "AsyncClient", functools.partial(httpx.AsyncClient, transport=big))
+    with pytest.raises(ValueError):
+        await cimd._fetch_document(CLIENT_URL)
+
+
+@pytest.mark.asyncio
+async def test_cimd_does_not_follow_redirects(monkeypatch):
+    import functools
+
+    from app.oidc import cimd
+
+    moved = httpx.MockTransport(lambda r: httpx.Response(302, headers={"location": "https://10.0.0.5/x"}))
+    monkeypatch.setattr(cimd.httpx, "AsyncClient", functools.partial(httpx.AsyncClient, transport=moved))
+    with pytest.raises(httpx.HTTPError):
+        await cimd._fetch_document(CLIENT_URL)

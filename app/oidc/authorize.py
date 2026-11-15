@@ -213,8 +213,11 @@ async def authorize(
     request: Request,
     response_type: str,
     client_id: str,
-    resource: str,
     code_challenge: str,
+    # RFC 8707. Optional so plain OIDC libraries work: without it the access
+    # token is for the app itself (aud = client_id) -- good for /userinfo,
+    # refused by every API.
+    resource: str | None = None,
     redirect_uri: str | None = None,
     code_challenge_method: str = "S256",
     scope: str = "",
@@ -263,6 +266,7 @@ async def authorize(
     elif redirect_uri is None or redirect_uri not in client.redirect_uris:
         raise HTTPException(400, "invalid_redirect_uri")
     scope = _resolve_requested_scope(scope, client)
+    resource = resource or client.client_id
 
     flow_id = secrets.token_urlsafe(16)
     flow = {
@@ -707,6 +711,8 @@ async def _continue_flow(
             # the requesting app's own page would be no real consent anyway.
             await _record_consent(db, consent, user_id, client.client_id, requested_scopes)
             return await _issue_code(request, redis, flow_id, flow, user_id)
+        # Only this user, who just passed every check above, may approve.
+        await redis.hset(f"{FLOW_KEY_PREFIX}{flow_id}", "checked_user", user_id)
         return await _page(
             redis,
             request,
@@ -750,6 +756,10 @@ async def consent(
     user_id = await get_session_user(redis, session_id)
     if user_id is None:
         raise HTTPException(401, "login_required")
+    # The consent screen is shown only after sign-in checks pass (verified
+    # email, access, sign-in age...). Approving is tied to the user who passed.
+    if flow.get("checked_user") != user_id:
+        raise HTTPException(400, "invalid_request: sign in again")
 
     if approve != "true":
         params = {"error": "access_denied"}
