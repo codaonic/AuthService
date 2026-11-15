@@ -366,6 +366,10 @@ class RefreshToken(Base):
     token_hash: Mapped[str] = mapped_column(String, unique=True, index=True)
     rotated_from: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Copied from the sign-in, so a token can still be checked here if Redis
+    # loses its copy.
+    auth_time: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sid: Mapped[str | None] = mapped_column(String, nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

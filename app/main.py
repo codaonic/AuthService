@@ -1,3 +1,6 @@
+import asyncio
+import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,8 +19,14 @@ from app.config import get_settings
 from app.db.session import init_db_schema, wait_for_database
 from app.middleware.rate_limit import limiter
 from app.middleware.security_headers import SecurityHeadersMiddleware
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.oidc import errors as oauth_errors
+from app.oidc.keys import get_key_manager
 from app.oidc import (
     account_apps,
+    account_mfa,
     authorize,
     discovery,
     introspect,
@@ -37,10 +46,34 @@ from app.oidc import (
 async def lifespan(_app: FastAPI):
     await wait_for_database()
     await init_db_schema()
+    if os.environ.get("FORWARDED_ALLOW_IPS", "").count("/") >= 3:
+        logging.getLogger("app").warning(
+            "FORWARDED_ALLOW_IPS trusts every private network. Set it to your reverse proxy's address."
+        )
     await ensure_default_admin()
     await start_audit_writer()
+    rotation = asyncio.create_task(_rotate_signing_keys())
     yield
+    rotation.cancel()
     await stop_audit_writer()
+
+
+async def _rotate_signing_keys() -> None:
+    """Check hourly whether the signing key is due for rotation."""
+    settings = get_settings()
+    log = logging.getLogger("app.keys")
+    while True:
+        try:
+            kid = await asyncio.to_thread(
+                get_key_manager().rotate_if_due,
+                settings.signing_key_rotation_days * 86400,
+                settings.signing_key_retire_hours * 3600,
+            )
+            if kid:
+                log.info("rotated signing key, new kid %s", kid)
+        except Exception:  # never take the app down over this
+            log.exception("signing key rotation failed")
+        await asyncio.sleep(3600)
 
 
 _docs = get_settings().api_docs_enabled
@@ -54,6 +87,8 @@ app = FastAPI(
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_exception_handler(StarletteHTTPException, oauth_errors.http_exception_handler)
+app.add_exception_handler(RequestValidationError, oauth_errors.validation_exception_handler)
 app.add_middleware(SlowAPIMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 
@@ -70,6 +105,7 @@ app.include_router(register.router)
 app.include_router(revoke.router)
 app.include_router(introspect.router)
 app.include_router(account_apps.router)
+app.include_router(account_mfa.router)
 app.include_router(logout.router)
 app.include_router(userinfo.router)
 

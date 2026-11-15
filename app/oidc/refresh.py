@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from redis.asyncio import Redis
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -51,6 +51,8 @@ async def issue_refresh_token(
         token_hash=token_hash,
         rotated_from=rotated_from,
         expires_at=expires_at,
+        auth_time=auth_time,
+        sid=sid,
     )
     db.add(row)
     await db.commit()
@@ -71,6 +73,32 @@ async def issue_refresh_token(
         pipe.expire(f"{REFRESH_KEY_PREFIX}{token_hash}", ttl)
         await pipe.execute()
     return token
+
+
+async def _claim_from_database(db: AsyncSession, token_hash: str, client_id: str) -> dict | None:
+    """Use up a live token straight from Postgres, once even under a race."""
+    row = (await db.execute(select(RefreshToken).where(RefreshToken.token_hash == token_hash))).scalar_one_or_none()
+    now = datetime.now(timezone.utc)
+    if row is None or row.revoked_at is not None or row.client_id != client_id:
+        return None
+    expires = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+    if expires <= now:
+        return None
+    claimed = await db.execute(
+        update(RefreshToken).where(RefreshToken.id == row.id, RefreshToken.revoked_at.is_(None)).values(revoked_at=now)
+    )
+    await db.commit()
+    if claimed.rowcount != 1:
+        return None
+    return {
+        "user_id": row.user_id,
+        "client_id": row.client_id,
+        "resource": row.resource_id,
+        "scope": row.scope or "",
+        "row_id": str(row.id),
+        "auth_time": str(row.auth_time or ""),
+        "sid": row.sid or "",
+    }
 
 
 REPLAY_GRACE_SECONDS = 10
@@ -101,6 +129,10 @@ async def validate_and_rotate_refresh_token(
     # two requests race with it.
     async with redis.pipeline(transaction=True) as pipe:
         data, _ = await pipe.hgetall(key).delete(key).execute()
+    if not data:
+        # Redis may have lost it (restart without persistence): Postgres
+        # holds every live token too.
+        data = await _claim_from_database(db, token_hash, client_id)
     if not data:
         await _treat_replay_as_theft(db, redis, token_hash, client_id)
         raise HTTPException(400, "invalid_grant")

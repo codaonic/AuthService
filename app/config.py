@@ -82,6 +82,10 @@ class Settings(BaseSettings):
 
     signing_key_dir: str = "./keys"
     signing_key_algorithm: str = "RS256"
+    # A new signing key this often (0 = never), and how long a replaced key
+    # stays published so tokens it already signed still verify.
+    signing_key_rotation_days: int = 90
+    signing_key_retire_hours: int = 24
 
     session_cookie_name: str = "auth_session"
     session_ttl_seconds: int = 60 * 60 * 24 * 7
@@ -95,6 +99,9 @@ class Settings(BaseSettings):
     default_admin_email: str | None = None
     default_admin_password: str | None = None
 
+    # Where rate-limit counters live. Empty = this service's Redis, shared by
+    # every worker and replica; "memory://" keeps them per process.
+    rate_limit_storage_uri: str = ""
     rate_limit_token: str = "20/minute"
     rate_limit_authorize: str = "30/minute"
     rate_limit_admin_login: str = "10/minute"

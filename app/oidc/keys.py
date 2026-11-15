@@ -1,5 +1,6 @@
 import json
 import os
+import time
 import uuid
 from functools import lru_cache
 from pathlib import Path
@@ -46,13 +47,51 @@ class KeyManager:
         with os.fdopen(fd, "wb") as f:
             f.write(pem)
         if make_current:
-            self._current_path().write_text(json.dumps({"kid": kid}))
+            state = self._state() if self._current_path().exists() else {}
+            retired = dict(state.get("retired", {}))
+            if state.get("kid"):
+                retired[state["kid"]] = time.time()
+            self._write_state({"kid": kid, "since": time.time(), "retired": retired})
         return kid
+
+    def _state(self) -> dict:
+        return json.loads(self._current_path().read_text())
+
+    def _write_state(self, state: dict) -> None:
+        tmp = self._current_path().with_suffix(".tmp")
+        tmp.write_text(json.dumps(state))
+        tmp.replace(self._current_path())
 
     def current_kid(self) -> str:
         if not self._current_path().exists():
             return self.generate_key(make_current=True)
-        return json.loads(self._current_path().read_text())["kid"]
+        return self._state()["kid"]
+
+    def rotate_if_due(self, max_age_seconds: float, retire_after_seconds: float) -> str | None:
+        """Start a new key once the current one is `max_age_seconds` old, and
+        delete keys retired more than `retire_after_seconds` ago (long enough
+        for every token they signed to expire). Returns the new kid, if any."""
+        current = self.current_kid()
+        state = self._state()
+        since = state.get("since") or self._key_path(current).stat().st_mtime
+        new_kid = None
+        if max_age_seconds > 0 and time.time() - since > max_age_seconds:
+            new_kid = self.rotate()
+            state = self._state()
+        retired = dict(state.get("retired", {}))
+        now = time.time()
+        # Keys from before this was tracked count as retired from now.
+        for kid in self._list_kids():
+            if kid != state["kid"] and kid not in retired:
+                retired[kid] = now
+        for kid, at in list(retired.items()):
+            if now - at > retire_after_seconds:
+                self._key_path(kid).unlink(missing_ok=True)
+                self._keys.pop(kid, None)
+                del retired[kid]
+        if retired != state.get("retired"):
+            self._write_state({**state, "retired": retired})
+        return new_kid
 
     def _load_private_pem(self, kid: str) -> bytes:
         return self._key_path(kid).read_bytes()

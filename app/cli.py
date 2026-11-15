@@ -117,6 +117,13 @@ async def list_resources(_args: argparse.Namespace) -> None:
             print(f"{resource.resource_id}\t{resource.name}")
 
 
+async def rotate_signing_key(_args: argparse.Namespace) -> None:
+    from app.oidc.keys import get_key_manager
+
+    # The old key stays published until the next hourly check retires it.
+    print(f"new signing key: {get_key_manager().rotate()}")
+
+
 async def list_pools(_args: argparse.Namespace) -> None:
     async with async_session_factory() as db:
         result = await db.execute(select(UserPool))
@@ -196,6 +203,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = subparsers.add_parser("list-pools", help="List user pools")
     p.set_defaults(func=list_pools)
+
+    p = subparsers.add_parser("rotate-signing-key", help="Start signing with a new key now")
+    p.set_defaults(func=rotate_signing_key)
 
     return parser
 

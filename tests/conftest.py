@@ -1,3 +1,8 @@
+import os
+
+# No Redis in tests: keep rate-limit counters in memory.
+os.environ.setdefault("RATE_LIMIT_STORAGE_URI", "memory://")
+
 import fakeredis.aioredis
 import pytest
 import pytest_asyncio
