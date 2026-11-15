@@ -45,7 +45,8 @@ Open `http://localhost:8113/admin` and create the first admin account.
 
 **Sign-in**
 - Hosted login, signup, password reset and email verification
-- Passkeys (WebAuthn) and TOTP two-factor
+- Two-step sign-in with an authenticator app and recovery codes, for people and admins
+- Passkeys (WebAuthn) with a required PIN or biometric
 - Redirect, popup (`auth-widget.js`) or embedded in your own page (`auth-elements.js`)
 - Optional "verified email required" per app or per API
 - Per-app sign-in timeout and per-app logout
@@ -119,6 +120,7 @@ Settings come from `.env` (see `.env.example`). Connection URLs are built from t
 | `DB_APP_USER` `DB_APP_PASSWORD` | same as `DB_USER` | Role the running app uses; see [Row-level security](#row-level-security) |
 | `REDIS_HOST` `REDIS_PORT` `REDIS_DB` `REDIS_PASSWORD` | `localhost` `6379` `0` | Redis |
 | `SIGNING_KEY_DIR` | `./keys` | RSA signing keys |
+| `SIGNING_KEY_ROTATION_DAYS` `SIGNING_KEY_RETIRE_HOURS` | `90`, `24` | New signing key this often (0 = never); old key kept this long |
 | `ACCESS_TOKEN_TTL_SECONDS` | `600` | Access and ID token lifetime |
 | `REFRESH_TOKEN_TTL_SECONDS` | `2592000` (30 days) | Refresh token lifetime |
 | `SESSION_TTL_SECONDS` | `604800` (7 days) | Browser sign-in session |
@@ -126,6 +128,9 @@ Settings come from `.env` (see `.env.example`). Connection URLs are built from t
 | `EMAIL_FROM_ADDRESS` `EMAIL_FROM_NAME` | `no-reply@localhost` | Email sender |
 | `LOGIN_MAX_FAILURES` `LOGIN_LOCKOUT_SECONDS` | `10`, `900` | Failed-login lockout |
 | `RATE_LIMIT_*` | see `app/config.py` | Per-IP limits on sensitive endpoints |
+| `RATE_LIMIT_STORAGE_URI` | Redis | Where limit counters live; shared by every worker and replica |
+| `FORWARDED_ALLOW_IPS` | private networks | Proxies trusted for client IPs. Set it to your proxy's address |
+| `CIMD_ALLOW_PRIVATE_HOSTS` | `false` | Development only: allow CIMD client IDs on internal hosts |
 | `AUDIT_RETENTION_DAYS` | `90` | How long activity is kept |
 | `MTLS_TRUSTED_PROXY_SECRET` | unset | Enables mTLS; see [mTLS](#mtls-for-service-clients) |
 | `API_DOCS_ENABLED` | `true` | Serve `/docs` |
@@ -236,6 +241,11 @@ The first visit shows a setup screen to create the admin. There is no default pa
 Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 
 - PKCE required; refresh tokens are single-use, and a replayed one ends that sign-in
+- Approving consent is tied to the user who passed every sign-in check
+- Authenticator codes work once; passkeys need a PIN or biometric
+- CIMD fetches refuse internal addresses, redirects and large responses
+- Refresh tokens are also kept in Postgres, so losing Redis doesn't sign everyone out
+- Signing keys rotate automatically
 - Access tokens last 10 minutes and are bound to one API (`aud`)
 - Refresh and `/introspect` re-check the account, the login group and access on every call
 - Lockout counts failures per email and IP, so others can't lock a person out
@@ -324,6 +334,7 @@ docs/        architecture notes
 - [x] One account per email in a login group
 - [x] Teams, composite roles, roles in tokens
 - [x] ID tokens, introspection, back-channel logout
+- [x] Two-step sign-in for people and admins, automatic key rotation
 - [ ] Port the remaining tests to the per-application user model
 - [ ] Sign in with Google, Microsoft or any OIDC provider, per application
 - [ ] Webhooks for user and sign-in events
