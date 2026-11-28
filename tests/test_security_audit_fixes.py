@@ -560,3 +560,36 @@ async def test_a_manager_cannot_see_or_remove_members_from_another_group(client,
     still = (await db_session.execute(select(TeamMember).where(TeamMember.user_id == outsider.id))).scalar_one_or_none()
     assert still is not None
 
+
+# --- /account session list and per-app sign-out ---------------------------------
+
+
+@pytest.mark.asyncio
+async def test_account_page_never_shows_a_session_cookie_value(client, db_session, redis_client):
+    from app.auth.sessions import create_session, session_handle
+    from app.config import get_settings
+    from tests.test_account_security import _signed_in
+
+    user = await _signed_in(client, db_session)
+    other = await create_session(redis_client, str(user.id))
+    page = await client.get("/account")
+    current = client.cookies.get(get_settings().session_cookie_name)
+    assert other not in page.text and current not in page.text
+    assert session_handle(other) in page.text
+    # Revoking by the shown handle still works.
+    await client.post(f"/account/sessions/{session_handle(other)}/revoke")
+    assert not await redis_client.exists(f"session:{other}")
+
+
+@pytest.mark.asyncio
+async def test_a_per_app_sign_out_outlives_the_session_it_applies_to(client, db_session, redis_client):
+    from app.auth.sessions import APP_LOGOUT_PREFIX, create_session, sign_in, sign_out_app
+    from app.config import get_settings
+
+    user = await create_user(db_session)
+    sid = await create_session(redis_client, str(user.id))
+    await sign_out_app(redis_client, str(user.id), "app-a")
+    await redis_client.expire(f"{APP_LOGOUT_PREFIX}{user.id}", 10)  # nearly worn off
+    await sign_in(redis_client, sid, str(user.id), "app-b")  # session slides on
+    assert await redis_client.ttl(f"{APP_LOGOUT_PREFIX}{user.id}") >= get_settings().session_ttl_seconds - 5
+

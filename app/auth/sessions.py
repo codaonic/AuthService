@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import secrets
 import time
 
@@ -69,6 +71,12 @@ async def sign_in(
         pipe.hset(f"{SESSION_APPS_PREFIX}{session_id}", client_id, now)
         pipe.expire(f"{SESSION_APPS_PREFIX}{session_id}", ttl)
         await pipe.execute()
+    # A sign-out from one app must outlive every session it applies to; this
+    # session was just extended, so the record of those sign-outs is too.
+    logout_key = f"{APP_LOGOUT_PREFIX}{user_id}"
+    remaining = await redis.ttl(logout_key)
+    if 0 <= remaining < ttl:
+        await redis.expire(logout_key, ttl)
     return session_id
 
 
@@ -128,6 +136,23 @@ async def revoke_all_sessions_for_user(redis: Redis, user_id: str) -> None:
     await redis.delete(key)
 
 
+def session_handle(session_id: str | None) -> str | None:
+    """How the account page names a session. A hash, never the session id
+    itself: that is the cookie, and showing it would let anyone who sees the
+    page (or one stolen session) sign in as every other device."""
+    if not session_id:
+        return None
+    digest = hashlib.sha256(f"handle:{session_id}".encode()).digest()
+    return base64.urlsafe_b64encode(digest[:18]).rstrip(b"=").decode()
+
+
+async def session_for_handle(redis: Redis, user_id: str, handle: str) -> str | None:
+    for session_id in await redis.smembers(f"{USER_SESSIONS_PREFIX}{user_id}"):
+        if secrets.compare_digest(session_handle(session_id) or "", handle or ""):
+            return session_id
+    return None
+
+
 async def list_sessions_for_user(redis: Redis, user_id: str) -> list[dict]:
     """Active sessions for the account page, newest first -- lets someone spot
     and revoke a single sign-in (e.g. a lost device) instead of only being
@@ -145,7 +170,7 @@ async def list_sessions_for_user(redis: Redis, user_id: str) -> list[dict]:
         if not data:
             stale.append(session_id)
             continue
-        sessions.append({"id": session_id, **data})
+        sessions.append({**data, "id": session_handle(session_id)})
     if stale:
         await redis.srem(key, *stale)
     sessions.sort(key=lambda s: s.get("created_at", "0"), reverse=True)

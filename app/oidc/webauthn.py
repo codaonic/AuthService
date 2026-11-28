@@ -27,6 +27,8 @@ from app.auth.lockout import login_locked, record_login_failure
 from app.auth.passwords import hash_password_async, verify_password_async
 from app.auth.password_reset import revoke_recovery_tokens
 from app.auth.sessions import (
+    session_for_handle,
+    session_handle,
     get_session_user,
     list_sessions_for_user,
     revoke_other_sessions,
@@ -210,7 +212,7 @@ async def _account_context(request: Request, db: AsyncSession, redis: Redis, use
         "user": user,
         "credentials": credentials,
         "sessions": sessions,
-        "current_session_id": current_session_id,
+        "current_session_id": session_handle(current_session_id),
         "apps": await signed_in_apps(db, user),
         "teams": await managed_teams(db, user),
         **(await setup_context(redis, user)),
@@ -283,9 +285,9 @@ async def change_account_password(
     return templates.TemplateResponse(request, "account.html", ctx)
 
 
-@router.post("/account/sessions/{session_id}/revoke")
+@router.post("/account/sessions/{handle}/revoke")
 async def revoke_account_session(
-    session_id: str,
+    handle: str,
     request: Request,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
@@ -296,7 +298,10 @@ async def revoke_account_session(
 
     settings = get_settings()
     current_session_id = request.cookies.get(settings.session_cookie_name)
-    revoked = await revoke_session(redis, session_id, str(user.id))
+    # The page names sessions by a hash (see session_handle), only among
+    # this person's own sessions.
+    session_id = await session_for_handle(redis, str(user.id), handle)
+    revoked = bool(session_id) and await revoke_session(redis, session_id, str(user.id))
     if revoked:
         log_event("session_revoked", user_id=str(user.id), ip=client_ip(request))
 
