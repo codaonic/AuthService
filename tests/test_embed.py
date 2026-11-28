@@ -349,7 +349,8 @@ async def test_embedded_signup_waits_for_a_verified_email_inside_the_frame(clien
 
     token = links[0].split("token=")[1]
     assert (await client.get("/verify-email", params={"token": token})).status_code == 200
-    done = await client.post("/verify-email/continue", data={"flow_id": flow_id})
+    secret = extract_hidden_value(waiting.text, "continue_secret")
+    done = await client.post("/verify-email/continue", data={"flow_id": flow_id, "continue_secret": secret})
     assert done.headers["content-security-policy"] == f"frame-ancestors {ORIGIN}"
     assert _data_attr(done.text, "code")
 

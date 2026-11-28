@@ -135,6 +135,38 @@ async def test_reset_of_verified_account_keeps_its_passkeys(client, db_session, 
     assert len(creds) == 1
 
 
+# --- The email-verification wait is bound to the browser that signed in ----
+
+
+@pytest.mark.asyncio
+async def test_flow_id_alone_cannot_resume_a_verified_email_wait(client, db_session, monkeypatch):
+    from tests.test_verified_email_gate import _app, _signup, _token
+    from tests.helpers import extract_hidden_value
+
+    links: list[str] = []
+
+    async def fake_send(to, subject, body):
+        links.extend(w for w in body.split() if "/verify-email?token=" in w)
+
+    monkeypatch.setattr("app.email.send_email", fake_send)
+    await _app(db_session)
+    flow_id, waiting = await _signup(client)
+    secret = extract_hidden_value(waiting.text, "continue_secret")
+    await client.get("/verify-email", params={"token": _token(links[0])})
+
+    # The person who started the flow knows flow_id but never saw the page.
+    attacker = await client.post("/verify-email/continue", data={"flow_id": flow_id})
+    assert attacker.status_code == 400
+    wrong = await client.post("/verify-email/continue", data={"flow_id": flow_id, "continue_secret": "guess"})
+    assert wrong.status_code == 400
+    status = await client.get("/verify-email/status", params={"flow_id": flow_id})
+    assert status.json()["expired"] is True
+
+    # The browser that signed in still carries on.
+    done = await client.post("/verify-email/continue", data={"flow_id": flow_id, "continue_secret": secret})
+    assert done.status_code == 200 and "is requesting access" in done.text
+
+
 # --- Cookie-authenticated POSTs only from this service's own origin --------
 
 

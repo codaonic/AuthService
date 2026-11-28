@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import secrets
 import time
@@ -634,12 +635,32 @@ async def _verified_email_required(db: AsyncSession, client: Client, resource_id
     )
 
 
-async def _check_email_page(request: Request, redis: Redis, flow_id: str, client: Client, user: User, resent: bool | None = None):
+def _hash_secret(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+async def _check_email_page(
+    request: Request,
+    redis: Redis,
+    flow_id: str,
+    client: Client,
+    user: User,
+    resent: bool | None = None,
+    *,
+    continue_secret: str,
+):
     return await _page(
         redis,
         request,
         "check_email.html",
-        {"flow_id": flow_id, "client_id": client.client_id, **_branding(client), "email": user.email, "resent": resent},
+        {
+            "flow_id": flow_id,
+            "client_id": client.client_id,
+            **_branding(client),
+            "email": user.email,
+            "resent": resent,
+            "continue_secret": continue_secret,
+        },
     )
 
 
@@ -704,11 +725,17 @@ async def _continue_flow(
             # comes through here, so none of them skips this. The flow waits
             # longer than usual, since the email can take a while.
             key = f"{FLOW_KEY_PREFIX}{flow_id}"
+            # Whoever started the flow knows flow_id, so it can't be what
+            # lets the wait be resumed: that takes a secret shown only on
+            # this page, to the browser that just signed in.
+            continue_secret = secrets.token_urlsafe(24)
             async with redis.pipeline(transaction=True) as pipe:
-                await pipe.hset(key, "pending_user_id", user_id).expire(key, VERIFY_WAIT_SECONDS).execute()
+                await pipe.hset(
+                    key, mapping={"pending_user_id": user_id, "continue_hash": _hash_secret(continue_secret)}
+                ).expire(key, VERIFY_WAIT_SECONDS).execute()
             await _send_verification_once(redis, user)
             log_event("email_verification_required", client_id=client.client_id, user_id=user_id, email=user.email)
-            return await _check_email_page(request, redis, flow_id, client, user)
+            return await _check_email_page(request, redis, flow_id, client, user, continue_secret=continue_secret)
 
     result = await db.execute(
         select(Consent).where(
@@ -838,20 +865,26 @@ async def _issue_code(
 # --- Waiting for a verified email ---
 
 
-async def _pending(db: AsyncSession, redis: Redis, flow_id: str) -> tuple[dict, User | None]:
-    """The sign-in waiting on the "check your email" page, and its person."""
+async def _pending(db: AsyncSession, redis: Redis, flow_id: str, continue_secret: str) -> tuple[dict, User | None]:
+    """The sign-in waiting on the "check your email" page, and its person --
+    only for the browser holding that page's continue secret."""
     flow = await redis.hgetall(f"{FLOW_KEY_PREFIX}{flow_id}")
     if not flow.get("pending_user_id"):
+        return flow, None
+    expected = flow.get("continue_hash", "")
+    if not expected or not secrets.compare_digest(expected, _hash_secret(continue_secret or "")):
         return flow, None
     await bypass_tenant_rls(db)
     return flow, await db.get(User, uuid.UUID(flow["pending_user_id"]))
 
 
 @router.get("/verify-email/status")
-async def verification_status(flow_id: str, db: AsyncSession = Depends(get_db), redis: Redis = Depends(get_redis)):
+async def verification_status(
+    flow_id: str, continue_secret: str = "", db: AsyncSession = Depends(get_db), redis: Redis = Depends(get_redis)
+):
     """Asked every few seconds by the "check your email" page, so it can
     carry on by itself once the link has been clicked (in any tab or device)."""
-    _, user = await _pending(db, redis, flow_id)
+    _, user = await _pending(db, redis, flow_id, continue_secret)
     if user is None:
         return {"verified": False, "expired": True}
     return {"verified": user.email_verified, "expired": False}
@@ -861,16 +894,17 @@ async def verification_status(flow_id: str, db: AsyncSession = Depends(get_db), 
 async def continue_after_verification(
     request: Request,
     flow_id: str = Form(...),
+    continue_secret: str = Form(""),
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ):
-    flow, user = await _pending(db, redis, flow_id)
+    flow, user = await _pending(db, redis, flow_id, continue_secret)
     if user is None:
         raise HTTPException(400, "invalid_request: this sign-in has expired -- start again from the application")
     client = await _load_client(db, flow["client_id"])
     if not user.email_verified:
-        return await _check_email_page(request, redis, flow_id, client, user)
-    await redis.hdel(f"{FLOW_KEY_PREFIX}{flow_id}", "pending_user_id")
+        return await _check_email_page(request, redis, flow_id, client, user, continue_secret=continue_secret)
+    await redis.hdel(f"{FLOW_KEY_PREFIX}{flow_id}", "pending_user_id", "continue_hash")
     auth_time = int(flow["auth_time"]) if flow.get("auth_time") else None
     return await _continue_flow(request, db, redis, flow_id, str(user.id), auth_time=auth_time)
 
@@ -880,12 +914,16 @@ async def continue_after_verification(
 async def resend_while_waiting(
     request: Request,
     flow_id: str = Form(...),
+    continue_secret: str = Form(""),
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
 ):
-    flow, user = await _pending(db, redis, flow_id)
+    flow, user = await _pending(db, redis, flow_id, continue_secret)
     if user is None:
         raise HTTPException(400, "invalid_request: this sign-in has expired -- start again from the application")
     client = await _load_client(db, flow["client_id"])
-    return await _check_email_page(request, redis, flow_id, client, user, resent=await _send_verification_once(redis, user))
+    return await _check_email_page(
+        request, redis, flow_id, client, user,
+        resent=await _send_verification_once(redis, user), continue_secret=continue_secret,
+    )
 

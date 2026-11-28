@@ -32,12 +32,14 @@
 <p class="check-email__status" id="check-email-status" role="status" aria-live="polite" hidden></p>
 
 {# Submitted by check-email.js once the email is verified. #}
-<form method="post" action="/verify-email/continue" id="check-email-continue" data-status-url="/verify-email/status?flow_id={{ flow_id | urlencode }}" hidden>
+<form method="post" action="/verify-email/continue" id="check-email-continue" data-status-url="/verify-email/status?flow_id={{ flow_id | urlencode }}&continue_secret={{ continue_secret | urlencode }}" hidden>
   <input type="hidden" name="flow_id" value="{{ flow_id }}">
+  <input type="hidden" name="continue_secret" value="{{ continue_secret }}">
 </form>
 
 <form method="post" action="/verify-email/resend">
   <input type="hidden" name="flow_id" value="{{ flow_id }}">
+  <input type="hidden" name="continue_secret" value="{{ continue_secret }}">
   <button type="submit" class="btn btn--primary btn--block">Resend the link</button>
 </form>
 {% endblock %}

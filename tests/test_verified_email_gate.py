@@ -76,21 +76,22 @@ async def test_signup_waits_for_the_email_then_carries_on(client, db_session, se
     assert resp.status_code == 200
     assert "Check your email" in resp.text and "nia@example.com" in resp.text
     assert len(sent_links) == 1
+    secret = extract_hidden_value(resp.text, "continue_secret")
 
     # Not yet: neither the page's check nor a direct continue lets them in.
-    assert (await client.get("/verify-email/status", params={"flow_id": flow_id})).json() == {
+    assert (await client.get("/verify-email/status", params={"flow_id": flow_id, "continue_secret": secret})).json() == {
         "verified": False,
         "expired": False,
     }
-    early = await client.post("/verify-email/continue", data={"flow_id": flow_id})
+    early = await client.post("/verify-email/continue", data={"flow_id": flow_id, "continue_secret": secret})
     assert "Check your email" in early.text
 
     # They open the link (any tab, any device)...
     assert (await client.get("/verify-email", params={"token": _token(sent_links[0])})).status_code == 200
-    assert (await client.get("/verify-email/status", params={"flow_id": flow_id})).json()["verified"] is True
+    assert (await client.get("/verify-email/status", params={"flow_id": flow_id, "continue_secret": secret})).json()["verified"] is True
 
     # ...and the waiting page carries on into the app's consent screen.
-    done = await client.post("/verify-email/continue", data={"flow_id": flow_id})
+    done = await client.post("/verify-email/continue", data={"flow_id": flow_id, "continue_secret": secret})
     assert done.status_code == 200 and "is requesting access" in done.text
 
 
@@ -145,9 +146,10 @@ async def test_apps_that_do_not_require_it_let_people_straight_in(client, db_ses
 @pytest.mark.asyncio
 async def test_resend_is_limited_to_one_a_minute(client, db_session, sent_links):
     await _app(db_session)
-    flow_id, _ = await _signup(client)
+    flow_id, waiting = await _signup(client)
+    secret = extract_hidden_value(waiting.text, "continue_secret")
 
-    resp = await client.post("/verify-email/resend", data={"flow_id": flow_id})
+    resp = await client.post("/verify-email/resend", data={"flow_id": flow_id, "continue_secret": secret})
     assert "less than a minute ago" in resp.text
     assert len(sent_links) == 1
 
@@ -236,9 +238,10 @@ async def test_a_server_that_requires_it_holds_signups_from_self_registered_apps
 
     flow_id, resp = await _signup(client)
     assert "Check your email" in resp.text
+    secret = extract_hidden_value(resp.text, "continue_secret")
 
     await client.get("/verify-email", params={"token": _token(sent_links[0])})
-    done = await client.post("/verify-email/continue", data={"flow_id": flow_id})
+    done = await client.post("/verify-email/continue", data={"flow_id": flow_id, "continue_secret": secret})
     assert "is requesting access" in done.text
 
 
