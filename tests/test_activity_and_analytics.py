@@ -248,7 +248,7 @@ async def test_used_verification_link_leaves_the_dashboard(client, db_session, r
     get_settings.cache_clear()
     await create_client(db_session)
     user = await create_user(db_session, email="ana@example.com")
-    token = await create_email_verification_token(redis_client, str(user.id))
+    token = await create_email_verification_token(redis_client, str(user.id), user.email)
     await send_verification_email(redis_client, user.email, token)
     assert len(await held_links(redis_client)) == 1
 
@@ -266,7 +266,7 @@ async def test_used_reset_link_leaves_the_dashboard(client, db_session, redis_cl
     get_settings.cache_clear()
     await create_client(db_session)
     user = await create_user(db_session, email="ana@example.com")
-    token = await create_password_reset_token(redis_client, str(user.id))
+    token = await create_password_reset_token(redis_client, str(user.id), user.email)
     await send_password_reset_email(redis_client, user.email, token)
 
     resp = await client.post(

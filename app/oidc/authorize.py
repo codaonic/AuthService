@@ -617,7 +617,7 @@ async def _send_verification_once(redis: Redis, user: User) -> bool:
     Returns whether it sent one."""
     if not await redis.set(f"verify_sent:{user.id}", "1", nx=True, ex=VERIFY_RESEND_SECONDS):
         return False
-    token = await create_email_verification_token(redis, str(user.id))
+    token = await create_email_verification_token(redis, str(user.id), user.email)
     await send_verification_email(redis, user.email, token)
     return True
 

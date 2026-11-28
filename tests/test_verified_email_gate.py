@@ -201,7 +201,7 @@ async def test_admin_can_verify_someone_or_send_a_new_link(client, db_session, r
     user = await create_user(db_session, email="bo@example.com", client_id="shop")
 
     assert (await client.post(f"/admin/api/users/{user.id}/send-verification")).json() == {"emailed": False}
-    token = await create_email_verification_token(redis_client, str(user.id))
+    token = await create_email_verification_token(redis_client, str(user.id), user.email)
     await send_verification_email(redis_client, user.email, token)
     assert len(await held_links(redis_client)) == 2
 

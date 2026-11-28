@@ -1438,7 +1438,7 @@ async def api_create_user(
     log_event("user_created", user_id=str(user.id), email=user.email, client_id=user.client_id, admin_id=str(admin.id))
 
     if not body.email_verified:
-        token = await create_email_verification_token(redis, str(user.id))
+        token = await create_email_verification_token(redis, str(user.id), user.email)
         await send_verification_email(redis, user.email, token)
 
     return _user_json(user, app_client.client_name, pool.name if pool else None)
@@ -1595,7 +1595,7 @@ async def api_send_password_reset(
     user = await db.get(User, uuid.UUID(user_id))
     if user is None:
         raise HTTPException(404, "unknown_user")
-    token = await create_password_reset_token(redis, str(user.id))
+    token = await create_password_reset_token(redis, str(user.id), user.email)
     return {"emailed": await send_password_reset_email(redis, user.email, token)}
 
 
@@ -1638,7 +1638,7 @@ async def api_send_verification(
     user = await db.get(User, uuid.UUID(user_id))
     if user is None:
         raise HTTPException(404, "unknown_user")
-    token = await create_email_verification_token(redis, str(user.id))
+    token = await create_email_verification_token(redis, str(user.id), user.email)
     return {"emailed": await send_verification_email(redis, user.email, token)}
 
 
