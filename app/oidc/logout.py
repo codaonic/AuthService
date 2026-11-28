@@ -114,7 +114,7 @@ async def logout_backchannel(
     authenticating as itself and naming the user by the refresh token it holds.
     """
     await get_and_validate_client(db, client_id, client_secret, request)
-    user_id = await refresh_token_owner(redis, refresh_token, client_id)
+    user_id = await refresh_token_owner(db, redis, refresh_token, client_id)
     if user_id is None:
         raise HTTPException(400, "invalid_grant")
     await _sign_out(db, redis, request, user_id, client_id, via="backchannel")

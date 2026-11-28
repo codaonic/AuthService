@@ -103,6 +103,11 @@ async def token_endpoint(
         sid = rt.get("sid")
         # The application's sign-in timeout has passed (it may have been
         # shortened since this token was issued) -- the user has to log in.
+        if session_ttl and auth_time is None:
+            # Issued before sign-in times were recorded: there's no way to
+            # tell how old the sign-in is, so the timeout can't be honoured
+            # -- the user signs in again (once).
+            raise HTTPException(400, "invalid_grant")
         if auth_time and session_ttl and time.time() > auth_time + session_ttl:
             raise HTTPException(400, "invalid_grant")
 

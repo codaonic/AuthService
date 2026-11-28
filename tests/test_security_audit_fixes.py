@@ -441,3 +441,88 @@ async def test_oversized_admin_login_email_is_rejected(client, db_session):
     r = await client.post("/admin/api/login", json={"email": "a" * 2_000_000 + "@x.test", "password": "x"})
     assert r.status_code == 422
 
+
+# --- Refresh tokens: Postgres is the record -----------------------------------
+
+
+async def _refresh_setup(db_session, redis_client, *, session_ttl=0, auth_time=None):
+    import time as _time
+
+    from app.oidc.refresh import issue_refresh_token
+
+    c = await create_client(db_session, client_id="shop")
+    c.session_ttl_seconds = session_ttl
+    await create_resource(db_session, resource_id=RESOURCE)
+    user = await create_user(db_session, email="ru@example.com", client_id="shop")
+    await db_session.commit()
+    token = await issue_refresh_token(
+        db_session, redis_client, str(user.id), "shop", RESOURCE,
+        auth_time=auth_time if auth_time is not None else round(_time.time()),
+    )
+    return user, token
+
+
+async def _refresh(client, token):
+    return await client.post("/token", data={"grant_type": "refresh_token", "refresh_token": token, "client_id": "shop"})
+
+
+@pytest.mark.asyncio
+async def test_revocation_sticks_when_redis_has_lost_the_token(client, db_session, redis_client):
+    _, token = await _refresh_setup(db_session, redis_client)
+    for k in await redis_client.keys("refresh:*"):
+        await redis_client.delete(k)
+    assert (await client.post("/revoke", data={"token": token, "client_id": "shop"})).status_code == 200
+    assert (await _refresh(client, token)).status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_backchannel_logout_works_when_redis_has_lost_the_token(client, db_session, redis_client):
+    _, token = await _refresh_setup(db_session, redis_client)
+    for k in await redis_client.keys("refresh:*"):
+        await redis_client.delete(k)
+    out = await client.post("/logout", data={"client_id": "shop", "refresh_token": token})
+    assert out.status_code < 400, out.text
+    assert (await _refresh(client, token)).status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_a_redis_copy_whose_row_was_already_claimed_is_refused(client, db_session, redis_client):
+    """The race: another request claimed the Postgres row after missing Redis."""
+    from datetime import datetime, timezone
+
+    from app.db.models import RefreshToken
+
+    _, token = await _refresh_setup(db_session, redis_client)
+    row = (await db_session.execute(select(RefreshToken))).scalar_one()
+    row.revoked_at = datetime.now(timezone.utc)
+    await db_session.commit()
+    assert await redis_client.keys("refresh:*")  # the Redis copy is still there
+    assert (await _refresh(client, token)).status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_deleting_an_app_clears_its_refresh_tokens_from_redis(client, db_session, redis_client):
+    await _admin_logged_in(client, db_session)
+    await create_client(db_session, client_id="web")
+    from app.oidc.refresh import issue_refresh_token
+
+    await create_client(db_session, client_id="shop")
+    user = await create_user(db_session, email="ru@example.com", client_id="web")
+    await issue_refresh_token(db_session, redis_client, str(user.id), "shop", RESOURCE)
+    assert await redis_client.keys("refresh:*")
+    assert (await client.delete("/admin/api/clients/shop")).status_code == 204
+    assert not await redis_client.keys("refresh:*")
+
+
+@pytest.mark.asyncio
+async def test_token_without_a_sign_in_time_cannot_dodge_the_apps_timeout(client, db_session, redis_client):
+    from app.oidc.refresh import issue_refresh_token
+
+    c = await create_client(db_session, client_id="shop")
+    c.session_ttl_seconds = 604800
+    await create_resource(db_session, resource_id=RESOURCE)
+    user = await create_user(db_session, email="ru@example.com", client_id="shop")
+    await db_session.commit()
+    legacy = await issue_refresh_token(db_session, redis_client, str(user.id), "shop", RESOURCE)  # no auth_time
+    assert (await _refresh(client, legacy)).status_code == 400
+

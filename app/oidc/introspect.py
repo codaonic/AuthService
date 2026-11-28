@@ -63,6 +63,13 @@ async def introspect(
 
     # A refresh token: only its own app may ask about it.
     data = await redis.hgetall(f"{REFRESH_KEY_PREFIX}{_hash_token(token)}")
+    if not data:
+        # Redis may have lost it; Postgres is the record.
+        from app.oidc.refresh import _live_row
+
+        row = await _live_row(db, _hash_token(token))
+        if row is not None:
+            data = {"client_id": row.client_id, "user_id": str(row.user_id), "scope": row.scope or "", "resource": row.resource_id}
     if data and data.get("client_id") == client_id:
         return {
             "active": True,

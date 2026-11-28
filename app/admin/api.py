@@ -916,6 +916,17 @@ async def api_delete_client(
     if client is None:
         raise HTTPException(404, "unknown_client")
 
+    # End every sign-in to this app first, in Redis as well as Postgres
+    # (and cut off its access tokens): a Redis copy left behind would come
+    # back to life if an app with the same client_id were created later.
+    signed_in = (
+        await db.execute(
+            select(RefreshToken.user_id).where(RefreshToken.client_id == client_id, RefreshToken.revoked_at.is_(None)).distinct()
+        )
+    ).scalars().all()
+    for uid in signed_in:
+        await revoke_all_refresh_tokens_for_user(db, redis, str(uid), client_id, notify_apps=False)
+
     # A real DELETE, not a soft one -- clear every row that points at this
     # client_id first, since none of those foreign keys cascade at the DB
     # level. Order matters: user_role_assignments references client_roles,

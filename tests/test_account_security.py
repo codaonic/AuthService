@@ -40,7 +40,7 @@ async def _signed_in(client, db_session):
 async def test_changing_your_password_signs_your_apps_out(client, db_session, redis_client):
     user = await _signed_in(client, db_session)
     app_token = await issue_refresh_token(db_session, redis_client, str(user.id), "test-client", RESOURCE)
-    assert await refresh_token_owner(redis_client, app_token, "test-client") == str(user.id)
+    assert await refresh_token_owner(db_session, redis_client, app_token, "test-client") == str(user.id)
 
     resp = await client.post(
         "/account/password",
@@ -48,7 +48,7 @@ async def test_changing_your_password_signs_your_apps_out(client, db_session, re
     )
     assert resp.status_code == 200
     assert "signed out of your other devices and apps" in resp.text
-    assert await refresh_token_owner(redis_client, app_token, "test-client") is None
+    assert await refresh_token_owner(db_session, redis_client, app_token, "test-client") is None
 
 
 @pytest.mark.asyncio
