@@ -230,7 +230,7 @@ async def test_cimd_document_size_is_capped(monkeypatch):
     from app.oidc import cimd
 
     big = httpx.MockTransport(lambda r: httpx.Response(200, content=b"{" + b" " * (cimd.MAX_DOCUMENT_BYTES + 10) + b"}"))
-    monkeypatch.setattr(cimd.httpx, "AsyncClient", functools.partial(httpx.AsyncClient, transport=big))
+    monkeypatch.setattr(cimd, "_transport", lambda: big)
     with pytest.raises(ValueError):
         await cimd._fetch_document(CLIENT_URL)
 
@@ -242,6 +242,6 @@ async def test_cimd_does_not_follow_redirects(monkeypatch):
     from app.oidc import cimd
 
     moved = httpx.MockTransport(lambda r: httpx.Response(302, headers={"location": "https://10.0.0.5/x"}))
-    monkeypatch.setattr(cimd.httpx, "AsyncClient", functools.partial(httpx.AsyncClient, transport=moved))
+    monkeypatch.setattr(cimd, "_transport", lambda: moved)
     with pytest.raises(httpx.HTTPError):
         await cimd._fetch_document(CLIENT_URL)

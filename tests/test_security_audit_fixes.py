@@ -593,3 +593,44 @@ async def test_a_per_app_sign_out_outlives_the_session_it_applies_to(client, db_
     await sign_in(redis_client, sid, str(user.id), "app-b")  # session slides on
     assert await redis_client.ttl(f"{APP_LOGOUT_PREFIX}{user.id}") >= get_settings().session_ttl_seconds - 5
 
+
+# --- CIMD fetch is pinned to the checked address ---------------------------------
+
+
+@pytest.mark.asyncio
+async def test_cimd_connection_cannot_be_rebound_to_an_internal_address(monkeypatch):
+    import asyncio
+
+    import httpcore
+
+    from app.oidc import cimd
+
+    answers = iter([[(None, None, None, None, ("93.184.216.34", 443))]])
+
+    async def resolver(host, port, **kw):
+        return next(answers, [(None, None, None, None, ("127.0.0.1", 443))])
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", resolver)
+    await cimd._check_fetchable("https://rebind.example/x")  # first answer: public
+
+    connected = []
+
+    class Spy(httpcore.AsyncNetworkBackend):
+        async def connect_tcp(self, host, *a, **k):
+            connected.append(host)
+            raise httpcore.ConnectError("blocked in test")
+
+        async def sleep(self, s):
+            pass
+
+    backend = cimd._PinnedBackend(Spy())
+    with pytest.raises(httpcore.ConnectError):
+        await backend.connect_tcp("rebind.example", 443)  # second answer: loopback
+    assert connected == []  # never connected anywhere
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.5", "::ffff:127.0.0.1", "64:ff9b::7f00:1", "::127.0.0.1"])
+def test_cimd_rejects_internal_addresses_in_any_spelling(address):
+    from app.oidc.cimd import _is_public
+
+    assert not _is_public(address)
