@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.db.models import Client
 from app.db.redis_client import get_redis
 from app.db.session import get_db
+from app.middleware.rate_limit import limiter
 from app.oidc.clients import get_and_validate_client
 from app.oidc.id_token import public_sid
 from app.oidc.keys import get_key_manager
@@ -100,6 +101,7 @@ async def logout_redirect(
 
 
 @router.post("/logout")
+@limiter.limit(get_settings().rate_limit_token)
 async def logout_backchannel(
     request: Request,
     client_id: str = Form(...),

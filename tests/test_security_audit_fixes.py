@@ -413,6 +413,29 @@ async def test_admin_password_change_ends_the_admins_other_sessions(client, db_s
     assert (await client.get("/admin/api/me")).status_code == 401
 
 
+# --- Rate limits and bounded audit records -------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_revoke_is_rate_limited_like_token(client, db_session, monkeypatch):
+    from app.config import get_settings
+
+    await create_client(db_session, client_id="conf-app", client_type="confidential", client_secret="s3cret")
+    statuses = []
+    for i in range(25):
+        r = await client.post("/revoke", data={"token": "x", "client_id": "conf-app", "client_secret": f"wrong-{i}"})
+        statuses.append(r.status_code)
+    assert 429 in statuses
+
+
+@pytest.mark.asyncio
+async def test_audit_fields_are_bounded(client, db_session):
+    from app.audit import MAX_FIELD_LENGTH, _recent_events, log_event
+
+    log_event("test_event", email="a" * 100_000)
+    assert len(_recent_events[-1]["email"]) <= MAX_FIELD_LENGTH + 1
+
+
 @pytest.mark.asyncio
 async def test_oversized_admin_login_email_is_rejected(client, db_session):
     r = await client.post("/admin/api/login", json={"email": "a" * 2_000_000 + "@x.test", "password": "x"})

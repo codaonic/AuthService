@@ -37,6 +37,15 @@ _WRITE_BATCH = 200
 _PRUNE_EVERY_SECONDS = 60 * 60
 
 
+MAX_FIELD_LENGTH = 512
+
+
+def _clip(value: Any) -> Any:
+    if isinstance(value, str) and len(value) > MAX_FIELD_LENGTH:
+        return value[:MAX_FIELD_LENGTH] + "…"
+    return value
+
+
 def log_event(event: str, level: int = logging.INFO, **fields: Any) -> None:
     """Emit one structured (JSON-lines) audit record.
 
@@ -51,7 +60,10 @@ def log_event(event: str, level: int = logging.INFO, **fields: Any) -> None:
         "ts": round(time.time(), 3),
         "level": logging.getLevelName(level),
         "event": event,
-        **fields,
+        # Values often come straight from a request (a typed email, a
+        # client_id); without a bound one request could plant megabytes in
+        # memory, Redis and the audit table.
+        **{k: _clip(v) for k, v in fields.items()},
     }
     audit_logger.log(level, json.dumps(payload, default=str))
     _recent_events.append(payload)

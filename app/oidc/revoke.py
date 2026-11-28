@@ -3,8 +3,10 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import log_event
+from app.config import get_settings
 from app.db.redis_client import get_redis
 from app.db.session import get_db
+from app.middleware.rate_limit import limiter
 from app.oidc.access_tokens import decode_access_token, revoke_access_token
 from app.oidc.clients import client_auth, get_and_validate_client
 from app.oidc.refresh import revoke_refresh_token
@@ -13,6 +15,9 @@ router = APIRouter()
 
 
 @router.post("/revoke", status_code=200)
+# Authenticating the caller costs an Argon2 run (or a CIMD fetch), so it's
+# bounded per address like /token is.
+@limiter.limit(get_settings().rate_limit_token)
 async def revoke_token(
     request: Request,
     token: str = Form(...),
