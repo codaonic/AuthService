@@ -526,3 +526,37 @@ async def test_token_without_a_sign_in_time_cannot_dodge_the_apps_timeout(client
     legacy = await issue_refresh_token(db_session, redis_client, str(user.id), "shop", RESOURCE)  # no auth_time
     assert (await _refresh(client, legacy)).status_code == 400
 
+
+# --- Team managers ---------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_expired_manager_cannot_manage(client, db_session):
+    from datetime import datetime, timedelta, timezone
+
+    from app.db.models import TeamMember
+    from tests.test_oidc_upgrades import _manager_setup
+
+    team, worker, _ = await _manager_setup(client, db_session)
+    boss = (await db_session.execute(select(TeamMember).where(TeamMember.is_manager.is_(True)))).scalar_one()
+    boss.expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+    await db_session.commit()
+    assert "Team: Support" not in (await client.get("/account")).text
+    resp = await client.post(f"/account/teams/{team.id}/members", data={"email": "bo@example.com"})
+    assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_manager_cannot_see_or_remove_members_from_another_group(client, db_session):
+    from app.db.models import TeamMember
+    from tests.test_oidc_upgrades import _manager_setup
+
+    team, _, outsider = await _manager_setup(client, db_session)
+    db_session.add(TeamMember(team_id=team.id, user_id=outsider.id))
+    await db_session.commit()
+    assert "cy@example.com" not in (await client.get("/account")).text
+    resp = await client.post(f"/account/teams/{team.id}/members/{outsider.id}/remove")
+    assert resp.status_code == 404
+    still = (await db_session.execute(select(TeamMember).where(TeamMember.user_id == outsider.id))).scalar_one_or_none()
+    assert still is not None
+

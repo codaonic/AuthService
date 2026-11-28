@@ -16,7 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import client_ip, log_event
 from app.auth.enforce import enforce_access
-from app.auth.identity import accounts_for_email
+from app.auth.teams import _live
+from app.auth.identity import _apps_sharing_users, accounts_for_email
 from app.auth.sessions import sign_out_app
 from app.config import get_settings
 from app.db.models import Client, RefreshToken, Team, TeamMember, User
@@ -41,21 +42,34 @@ async def signed_in_apps(db: AsyncSession, user: User) -> list[dict]:
     return [{"client_id": c, "name": n or c, "logo_url": logo} for c, n, logo in rows.all()]
 
 
+async def _own_group(db: AsyncSession, user: User):
+    """The client_ids of the manager's own login group (what they may act on)."""
+    own_app = (await db.execute(select(Client).where(Client.client_id == user.client_id))).scalar_one_or_none()
+    return _apps_sharing_users(own_app) if own_app else [user.client_id]
+
+
 async def managed_teams(db: AsyncSession, user: User) -> list[dict]:
     teams = (
         await db.execute(
             select(Team)
             .join(TeamMember, TeamMember.team_id == Team.id)
-            .where(TeamMember.user_id == user.id, TeamMember.is_manager.is_(True))
+            .where(
+                TeamMember.user_id == user.id,
+                TeamMember.is_manager.is_(True),
+                # An ended membership gives nothing -- managing included.
+                _live(TeamMember.expires_at),
+            )
             .order_by(Team.name)
         )
     ).scalars().all()
+    group = await _own_group(db, user)
     result = []
     for team in teams:
+        # Only people from the manager's own login group are shown.
         people = await db.execute(
             select(User.id, User.email, User.first_name, User.last_name, TeamMember.is_manager)
             .join(TeamMember, TeamMember.user_id == User.id)
-            .where(TeamMember.team_id == team.id)
+            .where(TeamMember.team_id == team.id, User.client_id.in_(group))
             .order_by(User.email)
         )
         result.append(
@@ -86,7 +100,12 @@ async def _managed(db: AsyncSession, me: User, team_id: str) -> Team:
     except ValueError:
         raise HTTPException(404, "unknown_team")
     row = await db.execute(
-        select(TeamMember.id).where(TeamMember.team_id == tid, TeamMember.user_id == me.id, TeamMember.is_manager.is_(True))
+        select(TeamMember.id).where(
+            TeamMember.team_id == tid,
+            TeamMember.user_id == me.id,
+            TeamMember.is_manager.is_(True),
+            _live(TeamMember.expires_at),
+        )
     )
     if row.first() is None:
         raise HTTPException(403, "You don't manage this team")
@@ -161,7 +180,12 @@ async def manager_remove_member(
     except ValueError:
         raise HTTPException(404, "not_a_member")
     member = (
-        await db.execute(select(TeamMember).where(TeamMember.team_id == team.id, TeamMember.user_id == uid))
+        await db.execute(
+            select(TeamMember)
+            .join(User, User.id == TeamMember.user_id)
+            # Only someone from the manager's own login group, as for adding.
+            .where(TeamMember.team_id == team.id, TeamMember.user_id == uid, User.client_id.in_(await _own_group(db, me)))
+        )
     ).scalar_one_or_none()
     if member is None:
         raise HTTPException(404, "not_a_member")
