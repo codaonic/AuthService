@@ -68,6 +68,30 @@ async def test_completed_reset_cancels_other_outstanding_reset_links(client, db_
     assert stale.status_code == 400
 
 
+@pytest.mark.asyncio
+async def test_admin_email_change_cancels_links_sent_to_old_address(client, db_session, redis_client):
+    from tests.helpers import create_admin
+
+    await create_client(db_session, client_id="test-client", redirect_uris=(REDIRECT_URI,))
+    user = await create_user(db_session, email="old-owner@example.com", password="old-password!")
+    reset = await create_password_reset_token(redis_client, str(user.id), user.email)
+    await create_admin(db_session)
+    login = await client.post("/admin/api/login", json={"email": "admin@example.com", "password": "admin-password!"})
+    assert login.status_code == 200
+
+    patch = await client.patch(
+        f"/admin/api/users/{user.id}",
+        json={"email": "new-owner@example.com", "username": "", "first_name": "", "last_name": "", "phone": "", "client_id": ""},
+    )
+    assert patch.status_code == 200, patch.text
+    assert not await redis_client.keys("password_reset:*")
+    client.cookies.clear()
+    resp = await client.post(
+        "/reset-password", data={"token": reset, "password": "attacker-pw-1!", "confirm_password": "attacker-pw-1!"}
+    )
+    assert resp.status_code == 400
+
+
 # --- Pre-account hijack -------------------------------------------------------
 
 

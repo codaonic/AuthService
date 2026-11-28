@@ -25,6 +25,7 @@ from webauthn.helpers.structs import (
 from app.audit import client_ip, log_event
 from app.auth.lockout import login_locked, record_login_failure
 from app.auth.passwords import hash_password_async, verify_password_async
+from app.auth.password_reset import revoke_recovery_tokens
 from app.auth.sessions import (
     get_session_user,
     list_sessions_for_user,
@@ -266,6 +267,8 @@ async def change_account_password(
     # 30 days; revoke them too, as a password reset does, so someone who
     # knew the old password loses access everywhere.
     await revoke_all_refresh_tokens_for_user(db, redis, str(user.id))
+    # A reset link sent before the change would otherwise still override it.
+    await revoke_recovery_tokens(redis, str(user.id), verification=False)
 
     ctx = await _account_context(
         request, db, redis, user, success="Password updated. You've been signed out of your other devices and apps."

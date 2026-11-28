@@ -1537,7 +1537,8 @@ async def api_edit_user(
         raise HTTPException(400, f"'{body.email}' already has an account in that application's login group")
 
     client_changed = target_client_id != user.client_id
-    if body.email != user.email:
+    email_changed = body.email != user.email
+    if email_changed:
         # The new address hasn't been confirmed by anyone; an app that
         # requires a verified email will ask them to confirm it.
         user.email_verified = False
@@ -1550,6 +1551,11 @@ async def api_edit_user(
     user.client_id = target_client_id
     await db.commit()
 
+    if email_changed:
+        # Links already mailed to the old address must stop working: they
+        # would let whoever reads that mailbox set this account's password,
+        # or mark the new address as verified.
+        await revoke_recovery_tokens(redis, str(user.id))
     if client_changed:
         await revoke_all_sessions_for_user(redis, str(user.id))
         await revoke_all_refresh_tokens_for_user(db, redis, str(user.id))
