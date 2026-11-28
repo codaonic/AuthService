@@ -36,7 +36,13 @@ def _mtls_verified(request: Request | None, expected_thumbprint: str) -> bool:
 async def get_and_validate_client(
     db: AsyncSession, client_id: str, client_secret: str | None, request: Request | None = None
 ) -> Client:
-    if is_cimd_client_id(client_id):
+    result = await db.execute(select(Client).where(Client.client_id == client_id))
+    client = result.scalar_one_or_none()
+
+    # Only a client that really is CIMD-registered (or a URL id seen for the
+    # first time) is handled as one. An admin-made client whose id merely
+    # looks like a URL still has to prove itself with its secret or mTLS.
+    if is_cimd_client_id(client_id) and (client is None or client.registration_method == "cimd"):
         client = await resolve_cimd_client(db, client_id)
         if client_secret:  # CIMD clients are always public -- no secret to check
             raise HTTPException(401, "invalid_client")
@@ -44,11 +50,12 @@ async def get_and_validate_client(
             raise HTTPException(401, "invalid_client")
         return client
 
-    result = await db.execute(select(Client).where(Client.client_id == client_id))
-    client = result.scalar_one_or_none()
     if client is None:
         raise HTTPException(401, "invalid_client")
     if not client.enabled:
+        raise HTTPException(401, "invalid_client")
+    if client.client_type not in ("public", "confidential"):
+        # Never guess: an unknown type is not silently treated as public.
         raise HTTPException(401, "invalid_client")
 
     if client.mtls_cert_thumbprint:

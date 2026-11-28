@@ -112,6 +112,10 @@ async def resolve_cimd_client(db: AsyncSession, client_id: str) -> Client:
     result = await db.execute(select(Client).where(Client.client_id == client_id))
     existing = result.scalar_one_or_none()
 
+    if existing is not None and existing.registration_method != "cimd":
+        # A static or DCR client that happens to have a URL-shaped id is
+        # never refetched, overwritten, or treated as a secretless CIMD client.
+        return existing
     if existing is not None and not _is_stale(existing):
         return existing
 

@@ -11,9 +11,16 @@ from app.db.pools import get_or_create_pool
 from app.db.session import async_session_factory
 from app.db.tenant import bypass_tenant_rls
 from app.oidc.embed import normalize_origin
+from app.oidc.cimd import is_cimd_client_id
 
 
 async def register_client(args: argparse.Namespace) -> None:
+    if is_cimd_client_id(args.client_id):
+        print("error: a client ID can't be a web address (those are reserved for CIMD clients)", file=sys.stderr)
+        raise SystemExit(1)
+    if "client_credentials" in (args.grant_type or []) and args.type != "confidential" and not args.mtls_thumbprint:
+        print("error: client_credentials needs a confidential client (or an mTLS thumbprint)", file=sys.stderr)
+        raise SystemExit(1)
     is_public = args.type == "public"
     client_secret = None if is_public else (args.secret or secrets.token_urlsafe(32))
     try:

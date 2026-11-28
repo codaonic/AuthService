@@ -785,7 +785,7 @@ async def api_list_clients(admin: AdminUser = Depends(require_admin), db: AsyncS
 class CreateClientBody(BaseModel):
     client_id: str
     client_name: str = ""
-    client_type: str
+    client_type: Literal["public", "confidential"]
     redirect_uris: str = ""
     grant_types: list[str] = []
     scope: str = ""
@@ -807,6 +807,10 @@ class CreateClientBody(BaseModel):
 async def api_create_client(
     body: CreateClientBody, admin: AdminUser = Depends(require_admin), db: AsyncSession = Depends(get_db)
 ):
+    if is_cimd_client_id(body.client_id.strip()):
+        # https:// ids are how CIMD clients identify themselves; a client
+        # made here with one would be confused with them.
+        raise HTTPException(400, "An application ID can't be a web address (those are reserved for self-describing clients)")
     existing = await db.execute(select(Client).where(Client.client_id == body.client_id))
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(400, f"client '{body.client_id}' already exists")
@@ -826,7 +830,7 @@ async def api_create_client(
         client_secret_hash=await hash_password_async(client_secret) if client_secret else None,
         client_type=body.client_type,
         redirect_uris=[u.strip() for u in body.redirect_uris.splitlines() if u.strip()],
-        grant_types=body.grant_types or ["authorization_code", "refresh_token"],
+        grant_types=[],
         allowed_scope=body.scope,
         registration_method="static",
         application_type=body.application_type,
@@ -840,6 +844,9 @@ async def api_create_client(
         # The group says nobody gets into its new apps until chosen.
         restrict_access=bool(pool and pool.restrict_new_apps),
     )
+    # The same rules as editing it later -- e.g. no client_credentials
+    # without a secret.
+    client.grant_types = _validated_grant_types(body.grant_types or ["authorization_code", "refresh_token"], client)
     db.add(client)
     await db.commit()
 

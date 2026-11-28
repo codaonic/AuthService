@@ -46,8 +46,13 @@ async def token_endpoint(
     client = await get_and_validate_client(db, client_id, client_secret, request)
     if grant_type not in client.grant_types:
         raise HTTPException(400, "unauthorized_client")
-    if grant_type == "client_credentials" and client.registration_method in ("dcr", "cimd"):
-        # Covers clients registered before /register stopped offering it.
+    if grant_type == "client_credentials" and (
+        client.registration_method in ("dcr", "cimd")
+        or (client.client_type != "confidential" and not client.mtls_cert_thumbprint)
+    ):
+        # Talking to the server as itself needs proof of being this client --
+        # a secret or a certificate. Also covers clients registered before
+        # /register (or the admin create form) stopped allowing it.
         raise HTTPException(400, "unauthorized_client")
     session_ttl = client.session_ttl_seconds
     auth_time: int | None = None

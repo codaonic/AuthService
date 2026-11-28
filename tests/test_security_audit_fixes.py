@@ -256,6 +256,86 @@ async def _admin_logged_in(client, db_session):
     assert resp.status_code == 200
 
 
+@pytest.mark.asyncio
+async def test_url_shaped_static_confidential_client_still_needs_its_secret(client, db_session, monkeypatch):
+    """An https:// client_id must not turn a confidential client into a
+    secretless CIMD one."""
+    import httpx
+
+    await create_client(
+        db_session,
+        client_id="https://svc.example.com/oauth/app",
+        client_type="confidential",
+        client_secret="the-real-secret",
+        grant_types=("client_credentials",),
+    )
+
+    async def fail_fetch(url):
+        raise httpx.HTTPStatusError("404", request=httpx.Request("GET", url), response=httpx.Response(404))
+
+    monkeypatch.setattr("app.oidc.cimd._fetch_document", fail_fetch)
+    no_secret = await client.post(
+        "/token",
+        data={"grant_type": "client_credentials", "client_id": "https://svc.example.com/oauth/app", "resource": RESOURCE},
+    )
+    assert no_secret.status_code == 401
+    with_secret = await client.post(
+        "/token",
+        data={
+            "grant_type": "client_credentials",
+            "client_id": "https://svc.example.com/oauth/app",
+            "client_secret": "the-real-secret",
+            "resource": RESOURCE,
+        },
+    )
+    assert with_secret.status_code == 200, with_secret.text
+
+
+@pytest.mark.asyncio
+async def test_public_client_with_client_credentials_cannot_mint_tokens(client, db_session):
+    """Even if one already exists in the database (made before this fix)."""
+    await create_client(db_session, client_id="pub-svc", client_type="public", grant_types=("client_credentials",))
+    resp = await client.post(
+        "/token", data={"grant_type": "client_credentials", "client_id": "pub-svc", "resource": RESOURCE}
+    )
+    assert resp.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_unknown_client_type_fails_closed(client, db_session):
+    await create_client(db_session, client_id="svc-typo", client_type="Confidential", grant_types=("client_credentials",))
+    resp = await client.post(
+        "/token", data={"grant_type": "client_credentials", "client_id": "svc-typo", "resource": RESOURCE}
+    )
+    assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"client_id": "pub-svc", "client_type": "public", "grant_types": ["client_credentials"]},
+        {"client_id": "svc-typo", "client_type": "Confidential", "grant_types": ["client_credentials"]},
+        {"client_id": "https://svc.example.com/app", "client_type": "confidential", "grant_types": ["client_credentials"]},
+    ],
+)
+async def test_admin_create_client_validates_type_grants_and_id(client, db_session, body):
+    await _admin_logged_in(client, db_session)
+    resp = await client.post("/admin/api/clients", json={"redirect_uris": REDIRECT_URI, **body})
+    assert resp.status_code in (400, 422), resp.text
+
+
+@pytest.mark.asyncio
+async def test_admin_can_still_create_a_confidential_service_client(client, db_session):
+    await _admin_logged_in(client, db_session)
+    resp = await client.post(
+        "/admin/api/clients",
+        json={"client_id": "svc", "client_type": "confidential", "grant_types": ["client_credentials"], "application_type": "service"},
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["client_secret"]
+
+
 # --- Admin sign-in and sessions ------------------------------------------------
 
 
