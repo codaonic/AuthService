@@ -9,6 +9,10 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     issuer: str = "http://localhost:8000"
+    # Extra browser origins allowed to make cookie-authenticated POSTs, besides
+    # the issuer's own (comma-separated). Only needed for development, e.g.
+    # the admin console's Vite dev server: TRUSTED_ORIGINS=http://localhost:5173
+    trusted_origins: str = ""
 
     @computed_field
     @property

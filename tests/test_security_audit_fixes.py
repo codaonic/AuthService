@@ -135,6 +135,60 @@ async def test_reset_of_verified_account_keeps_its_passkeys(client, db_session, 
     assert len(creds) == 1
 
 
+# --- Cookie-authenticated POSTs only from this service's own origin --------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "https://evil.test"},
+        {"Origin": "https://sibling.example.com"},
+        {"Origin": "null"},
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "same-site"},
+    ],
+)
+async def test_cross_origin_login_post_is_refused(client, db_session, headers):
+    """Login CSRF: another site must not be able to sign the browser in."""
+    await create_user(db_session, email="attacker@example.com", password="attacker-password-1")
+    from tests.test_password_reset import _get_flow_id
+
+    flow_id = await _get_flow_id(client, db_session)
+    resp = await client.post(
+        "/login",
+        data={"flow_id": flow_id, "email": "attacker@example.com", "password": "attacker-password-1"},
+        headers=headers,
+    )
+    assert resp.status_code == 403
+    assert "set-cookie" not in resp.headers
+
+
+@pytest.mark.asyncio
+async def test_same_origin_login_post_still_works(client, db_session):
+    from app.config import get_settings
+    from tests.test_password_reset import _get_flow_id
+
+    await create_user(db_session, email="alice@example.com", password="alice-password-1")
+    flow_id = await _get_flow_id(client, db_session)
+    origin = get_settings().issuer.rstrip("/")
+    resp = await client.post(
+        "/login",
+        data={"flow_id": flow_id, "email": "alice@example.com", "password": "alice-password-1"},
+        headers={"Origin": origin, "Sec-Fetch-Site": "same-origin"},
+    )
+    assert resp.status_code == 200
+    assert "auth_session" in resp.headers.get("set-cookie", "")
+
+
+@pytest.mark.asyncio
+async def test_token_endpoint_is_not_subject_to_the_origin_check(client, db_session):
+    resp = await client.post(
+        "/token", data={"grant_type": "authorization_code", "client_id": "nobody"}, headers={"Origin": "https://spa.test"}
+    )
+    assert resp.status_code != 403 or "cross-origin" not in resp.text
+
+
 # --- /account/password counts toward the login lockout ----------------------
 
 

@@ -18,6 +18,7 @@ from app.audit import start_audit_writer, stop_audit_writer
 from app.config import get_settings
 from app.db.session import init_db_schema, wait_for_database
 from app.middleware.rate_limit import limiter
+from app.middleware.origin_check import OriginCheckMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -91,6 +92,7 @@ app.add_exception_handler(StarletteHTTPException, oauth_errors.http_exception_ha
 app.add_exception_handler(RequestValidationError, oauth_errors.validation_exception_handler)
 app.add_middleware(SlowAPIMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(OriginCheckMiddleware)
 
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
