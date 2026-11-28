@@ -12,12 +12,20 @@ APP_LOGOUT_PREFIX = "app_logout:"
 
 
 async def create_session(
-    redis: Redis, user_id: str, *, ip: str | None = None, user_agent: str | None = None
+    redis: Redis,
+    user_id: str,
+    *,
+    ip: str | None = None,
+    user_agent: str | None = None,
+    ttl: int | None = None,
 ) -> str:
+    """`ttl` overrides the people's session lifetime -- the admin console
+    passes its own, shorter one, so it's enforced here and not only by the
+    cookie's expiry (which a copied session id ignores)."""
     settings = get_settings()
     session_id = secrets.token_urlsafe(32)
     key = f"{SESSION_KEY_PREFIX}{session_id}"
-    ttl = settings.session_ttl_seconds
+    ttl = ttl or settings.session_ttl_seconds
     async with redis.pipeline(transaction=False) as pipe:
         pipe.hset(
             key,

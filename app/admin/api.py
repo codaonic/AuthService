@@ -5,10 +5,11 @@ import secrets
 import time
 import uuid
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,12 +20,25 @@ from app.audit import LIVE_CHANNEL, client_ip, log_event, record_failed_login, r
 from app.auth.identity import email_taken, emails_clashing_on_join, normalize_email
 from app.auth.teams import has_app_access
 from app.oidc.backchannel import check_logout_uri
+from app.oidc.cimd import is_cimd_client_id
 from app.oidc.id_token import RESERVED_CLAIMS
 from app.auth import mfa
-from app.auth.lockout import clear_failures, is_locked, record_failure
-from app.auth.password_reset import create_email_verification_token, create_password_reset_token
-from app.auth.passwords import hash_password_async, verify_password_async
-from app.auth.sessions import create_session, delete_session, get_session_user, revoke_all_sessions_for_user
+from app.auth.lockout import (
+    clear_login_failures,
+    is_locked,
+    login_locked,
+    record_failure,
+    record_login_failure,
+)
+from app.auth.password_reset import create_email_verification_token, create_password_reset_token, revoke_recovery_tokens
+from app.auth.passwords import burn_password_check, hash_password_async, verify_password_async
+from app.auth.sessions import (
+    create_session,
+    delete_session,
+    get_session_user,
+    revoke_all_sessions_for_user,
+    revoke_other_sessions,
+)
 from app.config import get_settings
 from app.db.models import (
     DEFAULT_CLIENT_SESSION_TTL_SECONDS,
@@ -312,7 +326,8 @@ async def api_setup(
 
     settings = get_settings()
     session_id = await create_session(
-        redis, str(admin.id), ip=client_ip(request), user_agent=request.headers.get("user-agent")
+        redis, str(admin.id), ip=client_ip(request), user_agent=request.headers.get("user-agent"),
+        ttl=settings.admin_session_ttl_seconds,
     )
     response.set_cookie(
         settings.admin_session_cookie_name,
@@ -329,10 +344,10 @@ async def api_setup(
 
 
 class LoginBody(BaseModel):
-    email: str
-    password: str
+    email: str = Field(max_length=320)
+    password: str = Field(max_length=1024)
     # Only when two-step sign-in is on: an authenticator or recovery code.
-    code: str = ""
+    code: str = Field("", max_length=64)
 
 
 @router.post("/login")
@@ -345,16 +360,21 @@ async def api_login(
     redis: Redis = Depends(get_redis),
 ):
     settings = get_settings()
-    if await is_locked(redis, "admin", body.email):
-        log_event("admin_login_failure", level=logging.WARNING, email=body.email, ip=client_ip(request), reason="locked_out")
+    ip = client_ip(request)
+    # Counted per email *and* address, like the people's login form: a
+    # stranger typing the admin's email wrong must not lock the admin out.
+    if await login_locked(redis, body.email, ip, scope="admin"):
+        log_event("admin_login_failure", level=logging.WARNING, email=body.email, ip=ip, reason="locked_out")
         raise HTTPException(429, "Too many failed attempts. Try again in a few minutes.")
 
     result = await db.execute(select(AdminUser).where(AdminUser.email == body.email))
     admin = result.scalar_one_or_none()
 
+    if admin is None:
+        # Same work as a real check, so timing doesn't reveal admin emails.
+        await burn_password_check(body.password)
     if admin is None or not await verify_password_async(body.password, admin.password_hash):
-        await record_failure(redis, "admin", body.email)
-        ip = client_ip(request)
+        await record_login_failure(redis, body.email, ip, scope="admin")
         log_event("admin_login_failure", level=logging.WARNING, email=body.email, ip=ip)
         if await record_failed_login(redis, f"admin:{body.email}"):
             log_event(
@@ -367,14 +387,15 @@ async def api_login(
         if not body.code.strip():
             raise HTTPException(401, "mfa_required")
         if not await _admin_second_factor(db, redis, admin, body.code):
-            await record_failure(redis, "admin", body.email)
+            await record_login_failure(redis, body.email, ip, scope="admin")
             log_event("admin_login_failure", level=logging.WARNING, email=body.email, ip=client_ip(request), reason="invalid_mfa_code")
             raise HTTPException(401, "That code didn't match")
 
-    await clear_failures(redis, "admin", body.email)
+    await clear_login_failures(redis, body.email, ip, scope="admin")
     log_event("admin_login_success", admin_id=str(admin.id), ip=client_ip(request))
     session_id = await create_session(
-        redis, str(admin.id), ip=client_ip(request), user_agent=request.headers.get("user-agent")
+        redis, str(admin.id), ip=client_ip(request), user_agent=request.headers.get("user-agent"),
+        ttl=settings.admin_session_ttl_seconds,
     )
     response.set_cookie(
         settings.admin_session_cookie_name,
@@ -1752,10 +1773,14 @@ class ChangePasswordBody(BaseModel):
 
 @router.post("/account/password")
 async def api_change_password(
-    body: ChangePasswordBody, admin: AdminUser = Depends(require_admin), db: AsyncSession = Depends(get_db)
+    request: Request,
+    body: ChangePasswordBody,
+    admin: AdminUser = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ):
-    if not await verify_password_async(body.current_password, admin.password_hash):
-        raise HTTPException(400, "Current password is incorrect")
+    # Counts toward the lockout, so a stolen admin session can't guess it.
+    await _check_admin_password(redis, admin, body.current_password)
     if body.new_password != body.confirm_password:
         raise HTTPException(400, "New passwords do not match")
     if len(body.new_password) < MIN_PASSWORD_LENGTH:
@@ -1764,6 +1789,7 @@ async def api_change_password(
     admin.password_hash = await hash_password_async(body.new_password)
     admin.must_change_password = False
     await db.commit()
+    await _end_other_admin_sessions(request, redis, admin)
     return _admin_json(admin)
 
 
@@ -1944,11 +1970,25 @@ class DisableMfaBody(BaseModel):
     code: str
 
 
+# Password and code re-checks made from inside a signed-in admin session.
+# Only that session's holder can trip it, so it's kept apart from the
+# sign-in counter (which strangers can feed).
+ADMIN_REAUTH_SCOPE = "admin-reauth"
+
+
+async def _end_other_admin_sessions(request: Request, redis: Redis, admin: AdminUser) -> None:
+    """After the admin changes how they sign in, any other session -- perhaps
+    the one they're worried about -- stops working. This one stays."""
+    current = request.cookies.get(get_settings().admin_session_cookie_name) or ""
+    await revoke_other_sessions(redis, str(admin.id), current)
+    log_event("admin_other_sessions_revoked", admin_id=str(admin.id))
+
+
 async def _check_admin_password(redis: Redis, admin: AdminUser, password: str) -> None:
-    if await is_locked(redis, "admin", admin.email):
+    if await is_locked(redis, ADMIN_REAUTH_SCOPE, admin.email):
         raise HTTPException(429, "Too many failed attempts. Try again in a few minutes.")
     if not await verify_password_async(password, admin.password_hash):
-        await record_failure(redis, "admin", admin.email)
+        await record_failure(redis, ADMIN_REAUTH_SCOPE, admin.email)
         raise HTTPException(400, "Current password is incorrect")
 
 
@@ -1971,6 +2011,7 @@ async def api_admin_mfa_setup(
 
 @router.post("/account/mfa/enable")
 async def api_admin_mfa_enable(
+    request: Request,
     body: CodeBody,
     admin: AdminUser = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
@@ -1981,18 +2022,20 @@ async def api_admin_mfa_enable(
     if admin.mfa_secret or not secret:
         raise HTTPException(400, "Start the setup again")
     if not await mfa.check_code(redis, owner, secret, body.code):
-        await record_failure(redis, "admin", admin.email)
+        await record_failure(redis, ADMIN_REAUTH_SCOPE, admin.email)
         raise HTTPException(400, "That code didn't match. Try the newest one.")
     codes, hashes = mfa.new_recovery_codes()
     admin.mfa_secret, admin.mfa_recovery_codes = secret, hashes
     await db.commit()
     await mfa.finish_setup(redis, owner)
+    await _end_other_admin_sessions(request, redis, admin)
     log_event("admin_mfa_enabled", admin_id=str(admin.id))
     return {"recovery_codes": codes}
 
 
 @router.post("/account/mfa/disable")
 async def api_admin_mfa_disable(
+    request: Request,
     body: DisableMfaBody,
     admin: AdminUser = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
@@ -2002,16 +2045,18 @@ async def api_admin_mfa_disable(
         return {"enabled": False}
     await _check_admin_password(redis, admin, body.current_password)
     if not await _admin_second_factor(db, redis, admin, body.code):
-        await record_failure(redis, "admin", admin.email)
+        await record_failure(redis, ADMIN_REAUTH_SCOPE, admin.email)
         raise HTTPException(400, "That code didn't match")
     admin.mfa_secret, admin.mfa_recovery_codes = None, None
     await db.commit()
+    await _end_other_admin_sessions(request, redis, admin)
     log_event("admin_mfa_disabled", level=logging.WARNING, admin_id=str(admin.id))
     return {"enabled": False}
 
 
 @router.post("/account/mfa/recovery-codes")
 async def api_admin_mfa_recovery_codes(
+    request: Request,
     body: PasswordBody,
     admin: AdminUser = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
@@ -2023,6 +2068,7 @@ async def api_admin_mfa_recovery_codes(
     codes, hashes = mfa.new_recovery_codes()
     admin.mfa_recovery_codes = hashes
     await db.commit()
+    await _end_other_admin_sessions(request, redis, admin)
     log_event("admin_mfa_recovery_codes_renewed", admin_id=str(admin.id))
     return {"recovery_codes": codes}
 

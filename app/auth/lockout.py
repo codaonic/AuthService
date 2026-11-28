@@ -43,17 +43,17 @@ def _pair(email: str, ip: str | None) -> str:
     return f"{email.strip().lower()}|{ip or '-'}"
 
 
-async def login_locked(redis: Redis, email: str, ip: str | None) -> bool:
-    return await is_locked(redis, "user", _pair(email, ip)) or await is_locked(
-        redis, "user", email, limit=get_settings().login_max_failures * EMAIL_WIDE_FACTOR
+async def login_locked(redis: Redis, email: str, ip: str | None, *, scope: str = "user") -> bool:
+    return await is_locked(redis, scope, _pair(email, ip)) or await is_locked(
+        redis, scope, email, limit=get_settings().login_max_failures * EMAIL_WIDE_FACTOR
     )
 
 
-async def record_login_failure(redis: Redis, email: str, ip: str | None) -> None:
-    await record_failure(redis, "user", _pair(email, ip))
-    await record_failure(redis, "user", email)
+async def record_login_failure(redis: Redis, email: str, ip: str | None, *, scope: str = "user") -> None:
+    await record_failure(redis, scope, _pair(email, ip))
+    await record_failure(redis, scope, email)
 
 
-async def clear_login_failures(redis: Redis, email: str, ip: str | None) -> None:
-    await clear_failures(redis, "user", _pair(email, ip))
-    await clear_failures(redis, "user", email)
+async def clear_login_failures(redis: Redis, email: str, ip: str | None, *, scope: str = "user") -> None:
+    await clear_failures(redis, scope, _pair(email, ip))
+    await clear_failures(redis, scope, email)

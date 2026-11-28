@@ -110,3 +110,97 @@ async def test_reset_of_verified_account_keeps_its_passkeys(client, db_session, 
     creds = (await db_session.execute(select(WebAuthnCredential).where(WebAuthnCredential.user_id == user.id))).all()
     assert len(creds) == 1
 
+
+# --- Client authentication -----------------------------------------------------
+
+
+async def _admin_logged_in(client, db_session):
+    from tests.helpers import create_admin
+
+    await create_admin(db_session)
+    resp = await client.post("/admin/api/login", json={"email": "admin@example.com", "password": "admin-password!"})
+    assert resp.status_code == 200
+
+
+# --- Admin sign-in and sessions ------------------------------------------------
+
+
+def _client_from(ip):
+    from httpx import ASGITransport, AsyncClient
+
+    from app.main import app
+
+    return AsyncClient(transport=ASGITransport(app=app, client=(ip, 1234)), base_url="http://testserver")
+
+
+@pytest.mark.asyncio
+async def test_strangers_wrong_passwords_do_not_lock_the_admin_out(client, db_session):
+    from tests.helpers import create_admin
+
+    await create_admin(db_session)
+    async with _client_from("203.0.113.66") as attacker:
+        for _ in range(10):
+            r = await attacker.post("/admin/api/login", json={"email": "admin@example.com", "password": "guess"})
+            assert r.status_code in (401, 429)
+    async with _client_from("198.51.100.7") as owner:
+        ok = await owner.post("/admin/api/login", json={"email": "admin@example.com", "password": "admin-password!"})
+    assert ok.status_code == 200, ok.text
+
+
+@pytest.mark.asyncio
+async def test_unknown_admin_email_costs_the_same_argon2_work(client, db_session, monkeypatch):
+    from tests.helpers import create_admin
+    import app.admin.api as admin_api
+
+    await create_admin(db_session)
+    calls = {"burn": 0}
+    real = admin_api.burn_password_check
+
+    async def counting(password):
+        calls["burn"] += 1
+        await real(password)
+
+    monkeypatch.setattr(admin_api, "burn_password_check", counting)
+    r = await client.post("/admin/api/login", json={"email": "nobody@example.com", "password": "guess"})
+    assert r.status_code == 401
+    assert calls["burn"] == 1
+
+
+@pytest.mark.asyncio
+async def test_admin_session_expires_on_the_server_after_the_admin_lifetime(client, db_session, redis_client):
+    from app.config import get_settings
+
+    await _admin_logged_in(client, db_session)
+    sid = client.cookies.get(get_settings().admin_session_cookie_name)
+    assert await redis_client.ttl(f"session:{sid}") <= get_settings().admin_session_ttl_seconds
+
+
+@pytest.mark.asyncio
+async def test_admin_password_change_ends_the_admins_other_sessions(client, db_session):
+    from app.config import get_settings
+    from tests.helpers import create_admin
+
+    await create_admin(db_session)
+    name = get_settings().admin_session_cookie_name
+    async with _client_from("10.0.0.1") as other:
+        r = await other.post("/admin/api/login", json={"email": "admin@example.com", "password": "admin-password!"})
+        assert r.status_code == 200
+        old_session = other.cookies.get(name)
+    r = await client.post("/admin/api/login", json={"email": "admin@example.com", "password": "admin-password!"})
+    assert r.status_code == 200
+    changed = await client.post(
+        "/admin/api/account/password",
+        json={"current_password": "admin-password!", "new_password": "new-admin-pw-1", "confirm_password": "new-admin-pw-1"},
+    )
+    assert changed.status_code == 200, changed.text
+    assert (await client.get("/admin/api/me")).status_code == 200  # this session stays
+    client.cookies.clear()
+    client.cookies.set(name, old_session)
+    assert (await client.get("/admin/api/me")).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_oversized_admin_login_email_is_rejected(client, db_session):
+    r = await client.post("/admin/api/login", json={"email": "a" * 2_000_000 + "@x.test", "password": "x"})
+    assert r.status_code == 422
+
