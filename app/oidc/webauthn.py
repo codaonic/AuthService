@@ -232,6 +232,7 @@ async def account_page(request: Request, db: AsyncSession = Depends(get_db), red
 
 
 @router.post("/account/password")
+@limiter.limit(get_settings().rate_limit_login)
 async def change_account_password(
     request: Request,
     current_password: str = Form(...),
@@ -248,7 +249,13 @@ async def change_account_password(
         ctx = await _account_context(request, db, redis, user, error=message)
         return templates.TemplateResponse(request, "account.html", ctx, status_code=status_code)
 
+    # The current password is the only thing between a stolen session and a
+    # lasting takeover, so guesses here count toward the same lockout as the
+    # login form (as the passkey and two-step sign-in routes already do).
+    if await login_locked(redis, user.email, client_ip(request)):
+        return await error("Too many attempts. Try again in a few minutes.", 429)
     if not await verify_password_async(current_password, user.password_hash):
+        await record_login_failure(redis, user.email, client_ip(request))
         return await error("Current password is incorrect")
     if new_password != confirm_password:
         return await error("New passwords do not match")

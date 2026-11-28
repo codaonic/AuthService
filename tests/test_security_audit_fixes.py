@@ -135,6 +135,30 @@ async def test_reset_of_verified_account_keeps_its_passkeys(client, db_session, 
     assert len(creds) == 1
 
 
+# --- /account/password counts toward the login lockout ----------------------
+
+
+@pytest.mark.asyncio
+async def test_account_password_change_is_locked_after_repeated_wrong_guesses(client, db_session, monkeypatch):
+    from app.config import get_settings
+    from tests.test_account_security import PASSWORD, _signed_in
+
+    monkeypatch.setenv("LOGIN_MAX_FAILURES", "3")
+    get_settings.cache_clear()
+    await _signed_in(client, db_session)
+    for i in range(3):
+        bad = await client.post(
+            "/account/password",
+            data={"current_password": f"wrong-{i}", "new_password": "attacker-pw-1", "confirm_password": "attacker-pw-1"},
+        )
+        assert bad.status_code == 400
+    locked = await client.post(
+        "/account/password",
+        data={"current_password": PASSWORD, "new_password": "attacker-pw-1", "confirm_password": "attacker-pw-1"},
+    )
+    assert locked.status_code == 429
+
+
 # --- Client authentication -----------------------------------------------------
 
 
