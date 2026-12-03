@@ -145,6 +145,21 @@ class Settings(BaseSettings):
             return v.lower() in ("true", "1", "yes", "on")
         return bool(v)
 
+    # Rules for every new password (signup, reset, change, admin-set); see
+    # app/auth/password_policy.py. Existing passwords keep working.
+    password_min_length: int = 12
+    # Also refuse passwords found in known data breaches, by asking the
+    # Pwned Passwords service. Only the first 5 characters of the password's
+    # SHA-1 hash leave this server (k-anonymity), never the password. Off by
+    # default because it is a call to an outside service.
+    password_breach_check: bool = False
+
+    @field_validator("password_min_length")
+    @classmethod
+    def _floor_password_min_length(cls, v: int) -> int:
+        # Below 8 is too easy to guess, whatever else is set.
+        return max(v, 8)
+
     password_reset_ttl_seconds: int = 30 * 60
     # How long the admin console's Activity log keeps an entry. stdout still
     # gets every event; point a log aggregator at it to keep them longer.

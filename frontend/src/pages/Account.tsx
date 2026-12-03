@@ -67,7 +67,7 @@ export function Account() {
         <section className="panel">
           <h2 className="panel__title">Change your password</h2>
           <p className="panel__hint" style={{ marginTop: 6 }}>
-            At least 8 characters. Other people's passwords are changed from the Users page.
+            At least 12 characters, and not a common one. Other people's passwords are changed from the Users page.
           </p>
           {error && <div className="alert alert--error">{error}</div>}
           <form onSubmit={onSubmit}>

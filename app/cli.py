@@ -94,6 +94,11 @@ async def create_user(args: argparse.Namespace) -> None:
         from app.auth.identity import email_taken, normalize_email
 
         args.email = normalize_email(args.email)
+        from app.auth.password_policy import password_problem
+
+        if problem := password_problem(args.password, email=args.email):
+            print(f"error: {problem}", file=sys.stderr)
+            raise SystemExit(1)
         if await email_taken(db, args.email, client):
             print(f"error: '{args.email}' already has an account in app '{args.client_id}' or its login group", file=sys.stderr)
             raise SystemExit(1)

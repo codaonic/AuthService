@@ -2,6 +2,9 @@ import os
 
 # No Redis in tests: keep rate-limit counters in memory.
 os.environ.setdefault("RATE_LIMIT_STORAGE_URI", "memory://")
+# Most tests predate the 12-character default and use shorter passwords;
+# tests/test_password_policy.py checks the real default.
+os.environ.setdefault("PASSWORD_MIN_LENGTH", "8")
 
 import fakeredis.aioredis
 import pytest

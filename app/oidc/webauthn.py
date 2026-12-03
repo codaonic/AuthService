@@ -23,6 +23,7 @@ from webauthn.helpers.structs import (
 )
 
 from app.audit import client_ip, log_event
+from app.auth.password_policy import check_new_password
 from app.auth.lockout import login_locked, record_login_failure
 from app.auth.passwords import hash_password_async, verify_password_async
 from app.auth.password_reset import revoke_recovery_tokens
@@ -192,7 +193,6 @@ def _credential_id_from_json(credential_json: str) -> str:
 # --- Managing passkeys from the account page (requires an existing session) ---
 
 
-MIN_PASSWORD_LENGTH = 8
 
 
 async def _account_context(request: Request, db: AsyncSession, redis: Redis, user: User, **extra) -> dict:
@@ -261,8 +261,8 @@ async def change_account_password(
         return await error("Current password is incorrect")
     if new_password != confirm_password:
         return await error("New passwords do not match")
-    if len(new_password) < MIN_PASSWORD_LENGTH:
-        return await error(f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if problem := await check_new_password(new_password, email=user.email):
+        return await error(problem)
 
     user.password_hash = await hash_password_async(new_password)
     await db.commit()

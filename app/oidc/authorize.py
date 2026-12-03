@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import client_ip, log_event, record_failed_login
+from app.auth.password_policy import check_new_password
 from app.auth.mfa import check_code, use_recovery_code
 from app.auth.password_reset import create_email_verification_token
 from app.auth.identity import accounts_for_email, normalize_email
@@ -55,7 +56,6 @@ templates.env.globals["asset_version"] = asset_version
 FLOW_KEY_PREFIX = "flow:"
 CODE_KEY_PREFIX = "code:"
 SUPPORTED_CHALLENGE_METHODS = {"S256"}
-MIN_PASSWORD_LENGTH = 8
 
 SCOPE_DESCRIPTIONS = {
     "openid": "Confirm your identity",
@@ -549,8 +549,8 @@ async def signup(
         return await error("Last name is required")
     if password != confirm_password:
         return await error("Passwords do not match")
-    if len(password) < MIN_PASSWORD_LENGTH:
-        return await error(f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if problem := await check_new_password(password, email=email):
+        return await error(problem)
 
     # Across the whole login group, not just this app: a second account with
     # the same email there would make the owner's own login ambiguous.

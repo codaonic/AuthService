@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admin.auth import get_current_admin
 from app.admin.analytics import analytics, outcome
 from app.audit import LIVE_CHANNEL, client_ip, log_event, record_failed_login, recent_events
+from app.auth.password_policy import check_new_password
 from app.auth.identity import email_taken, emails_clashing_on_join, normalize_email
 from app.auth.teams import has_app_access
 from app.oidc.backchannel import check_logout_uri
@@ -80,7 +81,6 @@ from app.oidc.refresh import revoke_all_refresh_tokens_for_user
 router = APIRouter(prefix="/admin/api")
 
 ALL_GRANT_TYPES = ["authorization_code", "refresh_token", "client_credentials"]
-MIN_PASSWORD_LENGTH = 8
 MIN_CLIENT_SESSION_TTL_SECONDS = 5 * 60
 
 
@@ -316,8 +316,8 @@ async def api_setup(
 
     if body.password != body.confirm_password:
         raise HTTPException(400, "Passwords do not match")
-    if len(body.password) < MIN_PASSWORD_LENGTH:
-        raise HTTPException(400, f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if problem := await check_new_password(body.password, email=body.email):
+        raise HTTPException(400, problem)
 
     admin = AdminUser(email=body.email, password_hash=await hash_password_async(body.password), must_change_password=False)
     db.add(admin)
@@ -1430,8 +1430,8 @@ async def api_create_user(
 ):
     if body.password != body.confirm_password:
         raise HTTPException(400, "Passwords do not match")
-    if len(body.password) < MIN_PASSWORD_LENGTH:
-        raise HTTPException(400, f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if problem := await check_new_password(body.password, email=body.email):
+        raise HTTPException(400, problem)
 
     body.email = normalize_email(body.email)
     app_client = (await db.execute(select(Client).where(Client.client_id == body.client_id))).scalar_one_or_none()
@@ -1807,8 +1807,8 @@ async def api_change_password(
     await _check_admin_password(redis, admin, body.current_password)
     if body.new_password != body.confirm_password:
         raise HTTPException(400, "New passwords do not match")
-    if len(body.new_password) < MIN_PASSWORD_LENGTH:
-        raise HTTPException(400, f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if problem := await check_new_password(body.new_password, email=admin.email):
+        raise HTTPException(400, problem)
 
     admin.password_hash = await hash_password_async(body.new_password)
     admin.must_change_password = False

@@ -57,7 +57,7 @@ export function Setup() {
           </div>
           <div className="field">
             <label htmlFor="password">
-              Password <span className="field__hint">(at least 8 characters)</span>
+              Password <span className="field__hint">(at least 12 characters)</span>
             </label>
             <PasswordInput
               id="password"

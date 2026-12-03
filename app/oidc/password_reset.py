@@ -7,6 +7,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import client_ip, log_event
+from app.auth.password_policy import check_new_password
 from app.auth.passwords import hash_password_async
 from app.auth.password_reset import (
     consume_email_verification_token,
@@ -31,7 +32,6 @@ router = APIRouter()
 templates = Jinja2Templates(directory="app/templates")
 templates.env.globals["asset_version"] = asset_version
 
-MIN_PASSWORD_LENGTH = 8
 
 
 @router.get("/forgot-password")
@@ -93,8 +93,8 @@ async def reset_password_submit(
 
     if password != confirm_password:
         return error("Passwords do not match")
-    if len(password) < MIN_PASSWORD_LENGTH:
-        return error(f"Password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if problem := await check_new_password(password):
+        return error(problem)
 
     taken = await consume_password_reset_token(redis, token)
     if taken is None:
