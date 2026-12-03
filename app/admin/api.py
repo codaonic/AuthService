@@ -4,7 +4,7 @@ import logging
 import secrets
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -18,6 +18,7 @@ from app.admin.auth import get_current_admin
 from app.admin.analytics import analytics, outcome
 from app.audit import LIVE_CHANNEL, client_ip, log_event, record_failed_login, recent_events
 from app.auth.password_policy import check_new_password
+from app.oidc.clients import previous_secret_live
 from app.oidc.redirect_uris import validated_redirect_uris
 from app.auth.identity import email_taken, emails_clashing_on_join, normalize_email
 from app.auth.teams import has_app_access
@@ -151,6 +152,10 @@ def _client_json(client: Client, pool_name: str) -> dict:
         "allow_signup_role_selection": client.allow_signup_role_selection,
         "require_verified_email": client.require_verified_email,
         "require_mfa": client.require_mfa,
+        # When the secret it replaced stops working; None once it has.
+        "previous_secret_expires_at": (
+            client.previous_secret_expires_at.isoformat() if previous_secret_live(client) else None
+        ),
         "cimd_fetched_at": client.cimd_fetched_at.isoformat() if client.cimd_fetched_at else None,
         "session_ttl_seconds": client.session_ttl_seconds,
         "post_logout_redirect_uris": client.post_logout_redirect_uris or [],
@@ -977,6 +982,51 @@ async def api_set_client_mtls(
     client, pool_name = await _client_with_pool(db, client_id)
     client.mtls_cert_thumbprint = body.thumbprint.strip().upper() or None
     await db.commit()
+    return _client_json(client, pool_name)
+
+
+# Long enough to roll a new secret out to every service, short enough that
+# a leaked one doesn't linger.
+MAX_SECRET_OVERLAP_HOURS = 7 * 24
+
+
+class RotateSecretBody(BaseModel):
+    # 0: the old secret stops working straight away (it leaked).
+    keep_old_hours: int = 24
+
+
+@router.post("/clients/{client_id}/rotate-secret")
+async def api_rotate_client_secret(
+    client_id: str, body: RotateSecretBody, admin: AdminUser = Depends(require_admin), db: AsyncSession = Depends(get_db)
+):
+    """A new secret, shown once. The old one keeps working for
+    `keep_old_hours` so services can switch over; any older one ends now."""
+    client, pool_name = await _client_with_pool(db, client_id)
+    if client.client_type != "confidential" or client.registration_method != "static":
+        raise HTTPException(400, "Only an application you added here, that keeps a secret, has one to replace")
+    if not 0 <= body.keep_old_hours <= MAX_SECRET_OVERLAP_HOURS:
+        raise HTTPException(400, f"Keep the old secret for 0 to {MAX_SECRET_OVERLAP_HOURS} hours")
+    new_secret = secrets.token_urlsafe(32)
+    if body.keep_old_hours and client.client_secret_hash:
+        client.previous_secret_hash = client.client_secret_hash
+        client.previous_secret_expires_at = datetime.now(timezone.utc) + timedelta(hours=body.keep_old_hours)
+    else:
+        client.previous_secret_hash = client.previous_secret_expires_at = None
+    client.client_secret_hash = await hash_password_async(new_secret)
+    await db.commit()
+    log_event("client_secret_rotated", client_id=client_id, admin_id=str(admin.id), keep_old_hours=body.keep_old_hours)
+    return {**_client_json(client, pool_name), "client_secret": new_secret}
+
+
+@router.post("/clients/{client_id}/end-previous-secret")
+async def api_end_previous_client_secret(
+    client_id: str, admin: AdminUser = Depends(require_admin), db: AsyncSession = Depends(get_db)
+):
+    """Every service has the new secret: stop accepting the old one now."""
+    client, pool_name = await _client_with_pool(db, client_id)
+    client.previous_secret_hash = client.previous_secret_expires_at = None
+    await db.commit()
+    log_event("client_previous_secret_ended", client_id=client_id, admin_id=str(admin.id))
     return _client_json(client, pool_name)
 
 

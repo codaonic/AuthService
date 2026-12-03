@@ -288,6 +288,8 @@ export function ManageApplication({
                   client={client}
                   draft={draft}
                   set={set}
+                  onUpdated={onUpdated}
+                  confirm={confirm}
                   onDisable={() =>
                     confirm({
                       title: `${client.enabled ? "Disable" : "Re-enable"} ${displayName(client)}?`,
@@ -1326,18 +1328,25 @@ function AdvancedSection({
   client,
   draft,
   set,
+  onUpdated,
+  confirm,
   onDisable,
   onDelete,
 }: {
   client: Client;
   draft: Draft;
   set: SetDraft;
+  onUpdated: (client: Client) => void;
+  confirm: ReturnType<typeof useConfirmDialog>["confirm"];
   onDisable: () => void;
   onDelete: () => void;
 }) {
   return (
     <>
       <SectionHeading title="Advanced" />
+      {client.client_type === "confidential" && client.registration_method === "static" && (
+        <ClientSecretField client={client} onUpdated={onUpdated} confirm={confirm} />
+      )}
       <div className="sheet__fields">
         <div className="field">
           <label htmlFor="manage-scope">
@@ -1390,6 +1399,91 @@ function AdvancedSection({
         />
       </div>
     </>
+  );
+}
+
+const SECRET_OVERLAP_OPTIONS: { hours: number; label: string }[] = [
+  { hours: 24, label: "for 24 hours" },
+  { hours: 7 * 24, label: "for 7 days" },
+  { hours: 0, label: "no, stop it now (it leaked)" },
+];
+
+/** Replace the client secret. The old one can keep working for a while so
+ * every service using it can switch over without an outage. */
+function ClientSecretField({
+  client,
+  onUpdated,
+  confirm,
+}: {
+  client: Client;
+  onUpdated: (client: Client) => void;
+  confirm: ReturnType<typeof useConfirmDialog>["confirm"];
+}) {
+  const { show } = useToast();
+  const [keepHours, setKeepHours] = useState(24);
+  const [newSecret, setNewSecret] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const call = async (endpoint: string, body?: object) => {
+    setBusy(true);
+    try {
+      const updated = await api.post<Client>(`/clients/${client.client_id}/${endpoint}`, body);
+      onUpdated(updated);
+      return updated;
+    } catch (err) {
+      show(err instanceof ApiError ? err.message : "Couldn't change the secret");
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rotate = () =>
+    confirm({
+      title: "Generate a new client secret?",
+      description:
+        keepHours === 0
+          ? "The current secret stops working straight away. Every service using it fails until it has the new one."
+          : `The current secret keeps working ${SECRET_OVERLAP_OPTIONS.find((o) => o.hours === keepHours)?.label}, so you can update each service in turn.`,
+      danger: keepHours === 0,
+      confirmLabel: "Generate",
+      onConfirm: async () => {
+        const updated = await call("rotate-secret", { keep_old_hours: keepHours });
+        if (updated?.client_secret) setNewSecret(updated.client_secret);
+      },
+    });
+
+  return (
+    <div className="field">
+      <label htmlFor="manage-secret-overlap">Client secret</label>
+      {newSecret && (
+        <>
+          <input readOnly value={newSecret} onFocus={(e) => e.currentTarget.select()} style={{ fontFamily: "var(--font-mono)" }} />
+          <span className="field__hint">Shown once. Copy it now, it can't be recovered later.</span>
+        </>
+      )}
+      {client.previous_secret_expires_at && (
+        <span className="field__hint">
+          The previous secret still works until {new Date(client.previous_secret_expires_at).toLocaleString()}.{" "}
+          <button type="button" className="btn btn--secondary" disabled={busy} onClick={() => call("end-previous-secret")}>
+            Stop it now
+          </button>
+        </span>
+      )}
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <span className="field__hint">Keep the current one working</span>
+        <select id="manage-secret-overlap" value={keepHours} onChange={(e) => setKeepHours(Number(e.target.value))}>
+          {SECRET_OVERLAP_OPTIONS.map((o) => (
+            <option key={o.hours} value={o.hours}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="btn btn--secondary" disabled={busy} onClick={rotate}>
+          Generate a new secret
+        </button>
+      </div>
+    </div>
   );
 }
 

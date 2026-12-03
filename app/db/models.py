@@ -105,6 +105,11 @@ class Client(Base):
     # Optional: falls back to client_id wherever it's rendered.
     client_name: Mapped[str | None] = mapped_column(String, nullable=True)
     client_secret_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    # The secret this one replaced, still accepted until the time below so
+    # services can switch over without an outage (see the admin console's
+    # "Generate a new secret"). Both None when there is no overlap.
+    previous_secret_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    previous_secret_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     client_type: Mapped[str] = mapped_column(String)  # public | confidential
     redirect_uris: Mapped[list[str]] = mapped_column(JSON, default=list)
     grant_types: Mapped[list[str]] = mapped_column(JSON, default=list)

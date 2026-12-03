@@ -104,6 +104,8 @@ export interface Client {
   require_verified_email: boolean;
   /** Nobody gets in without a code from an authenticator app. */
   require_mfa: boolean;
+  /** When the secret a new one replaced stops working; null once it has. */
+  previous_secret_expires_at: string | null;
   cimd_fetched_at: string | null;
   session_ttl_seconds: number;
   post_logout_redirect_uris: string[];

@@ -1,4 +1,6 @@
 import base64
+import logging
+from datetime import datetime, timezone
 from urllib.parse import unquote
 
 from fastapi import HTTPException, Request
@@ -31,6 +33,31 @@ def _mtls_verified(request: Request | None, expected_thumbprint: str) -> bool:
         return False
     fingerprint = request.headers.get("X-Client-Cert-Fingerprint", "")
     return bool(fingerprint) and fingerprint.lower() == expected_thumbprint.lower()
+
+
+def previous_secret_live(client: Client) -> bool:
+    expires = client.previous_secret_expires_at
+    if not client.previous_secret_hash or expires is None:
+        return False
+    if expires.tzinfo is None:  # SQLite hands back naive datetimes
+        expires = expires.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) < expires
+
+
+async def _secret_matches(client: Client, client_secret: str) -> bool:
+    """The current secret, or the one it replaced while that overlap lasts."""
+    if await verify_client_secret(client_secret, client.client_secret_hash):
+        return True
+    if previous_secret_live(client) and await verify_client_secret(client_secret, client.previous_secret_hash):
+        # Shows the admin which services still need the new secret.
+        log_event(
+            "client_previous_secret_used",
+            level=logging.WARNING,
+            client_id=client.client_id,
+            expires_at=client.previous_secret_expires_at.isoformat(),
+        )
+        return True
+    return False
 
 
 async def get_and_validate_client(
@@ -70,7 +97,7 @@ async def get_and_validate_client(
     if client.client_type == "confidential":
         if not client_secret or client.client_secret_hash is None:
             raise HTTPException(401, "invalid_client")
-        if not await verify_client_secret(client_secret, client.client_secret_hash):
+        if not await _secret_matches(client, client_secret):
             raise HTTPException(401, "invalid_client")
     elif client_secret:
         raise HTTPException(401, "invalid_client")
