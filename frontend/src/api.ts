@@ -102,6 +102,8 @@ export interface Client {
   allow_signup_role_selection: boolean;
   /** People must confirm their email before they get into this app. */
   require_verified_email: boolean;
+  /** Nobody gets in without a code from an authenticator app. */
+  require_mfa: boolean;
   cimd_fetched_at: string | null;
   session_ttl_seconds: number;
   post_logout_redirect_uris: string[];

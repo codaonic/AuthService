@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+
+{% block title %}Set up two-step sign-in{% endblock %}
+
+{% block icon %}
+<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="6.5" y="2.5" width="11" height="19" rx="2"/>
+  <path d="M10.5 18h3"/>
+  <path d="M9.5 10.5l2 2 3.5-4"/>
+</svg>
+{% endblock %}
+
+{% block heading %}Set up two-step sign-in{% endblock %}
+
+{% block subheading %}
+<p class="card__subtitle">{{ client_name or client_id }} needs a code from an authenticator app every time you sign in.</p>
+{% endblock %}
+
+{% block content %}
+{% if error %}
+<div class="alert alert--error" role="alert"><span>{{ error }}</span></div>
+{% endif %}
+
+{% if recovery_codes %}
+<p style="font-size:13.5px; margin:0 0 10px;"><strong>Two-step sign-in is on. Save these recovery codes now.</strong> Each works once if you lose your phone. They won't be shown again.</p>
+<pre class="recovery-codes">{% for c in recovery_codes %}{{ c }}
+{% endfor %}</pre>
+<form method="post" action="/mfa-setup/continue" class="form" style="gap:10px; margin-top:12px;">
+  <input type="hidden" name="flow_id" value="{{ flow_id }}">
+  <input type="hidden" name="continue_secret" value="{{ continue_secret }}">
+  <button type="submit" class="btn btn--primary btn--block">I've saved them, continue</button>
+</form>
+{% else %}
+<p style="font-size:13.5px; margin:0 0 10px;">Scan this with your authenticator app, then enter the 6-digit code it shows.</p>
+<div class="mfa-qr">{{ qr | safe }}</div>
+<p style="color:var(--color-text-secondary); font-size:12.5px; margin:8px 0 12px;">Can't scan? Enter this key: <code>{{ secret }}</code></p>
+<form method="post" action="/mfa-setup" class="form" style="gap:10px;">
+  <input type="hidden" name="flow_id" value="{{ flow_id }}">
+  <input type="hidden" name="continue_secret" value="{{ continue_secret }}">
+  <input type="text" name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-label="Code from your app" autofocus>
+  <button type="submit" class="btn btn--primary btn--block">Turn on and continue</button>
+</form>
+{% endif %}
+{% endblock %}

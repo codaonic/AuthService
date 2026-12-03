@@ -149,6 +149,7 @@ def _client_json(client: Client, pool_name: str) -> dict:
         "roles_enabled": client.roles_enabled,
         "allow_signup_role_selection": client.allow_signup_role_selection,
         "require_verified_email": client.require_verified_email,
+        "require_mfa": client.require_mfa,
         "cimd_fetched_at": client.cimd_fetched_at.isoformat() if client.cimd_fetched_at else None,
         "session_ttl_seconds": client.session_ttl_seconds,
         "post_logout_redirect_uris": client.post_logout_redirect_uris or [],
@@ -1162,6 +1163,23 @@ async def api_toggle_require_verified_email(
     await db.commit()
     log_event(
         "client_verified_email_" + ("required" if client.require_verified_email else "optional"),
+        client_id=client_id,
+        admin_id=str(admin.id),
+    )
+    return _client_json(client, pool_name)
+
+
+@router.post("/clients/{client_id}/toggle-require-mfa")
+async def api_toggle_require_mfa(
+    client_id: str, admin: AdminUser = Depends(require_admin), db: AsyncSession = Depends(get_db)
+):
+    """Takes effect at each person's next sign-in to the app; refresh tokens
+    it already handed out keep working until they end."""
+    client, pool_name = await _client_with_pool(db, client_id)
+    client.require_mfa = not client.require_mfa
+    await db.commit()
+    log_event(
+        "client_mfa_" + ("required" if client.require_mfa else "optional"),
         client_id=client_id,
         admin_id=str(admin.id),
     )

@@ -145,6 +145,11 @@ class Client(Base):
     # self-registered clients and for apps that existed before the setting;
     # the admin console turns it on for every app added there.
     require_verified_email: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # On: nobody gets into this app without two-step sign-in (a TOTP code).
+    # Someone who hasn't set it up is walked through it right after typing
+    # their password -- never on the strength of a session cookie alone, so
+    # a stolen session can't add the thief's own authenticator.
+    require_mfa: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     # How long a sign-in counts for this application, measured from the
     # moment the user last actually authenticated. Past it, /authorize asks
     # for credentials again and refresh tokens stop working. 0 (the default,

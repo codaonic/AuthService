@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import client_ip, log_event, record_failed_login
 from app.auth.password_policy import check_new_password
+from app.auth import mfa as totp
 from app.auth.mfa import check_code, use_recovery_code
 from app.auth.password_reset import create_email_verification_token
 from app.auth.identity import accounts_for_email, normalize_email
@@ -686,6 +687,11 @@ async def _continue_flow(
     if session_id:
         flow["sid"] = public_sid(session_id)
         await redis.hset(f"{FLOW_KEY_PREFIX}{flow_id}", "sid", flow["sid"])
+    if auth_time is None:
+        # This person proved who they are in this very flow (password,
+        # passkey or signup), not just by holding a session cookie.
+        flow["fresh_user"] = user_id
+        await redis.hset(f"{FLOW_KEY_PREFIX}{flow_id}", "fresh_user", user_id)
     silent = "none" in flow.get("prompt", "").split()
 
     client = await _load_client(db, flow["client_id"])
@@ -736,6 +742,32 @@ async def _continue_flow(
             await _send_verification_once(redis, user)
             log_event("email_verification_required", client_id=client.client_id, user_id=user_id, email=user.email)
             return await _check_email_page(request, redis, flow_id, client, user, continue_secret=continue_secret)
+
+    if client.require_mfa:
+        await bypass_tenant_rls(db)
+        user = await db.get(User, uuid.UUID(user_id))
+        if user is not None and not user.mfa_secret:
+            if silent:
+                return await _flow_error(request, redis, flow_id, "interaction_required")
+            if flow.get("fresh_user") != user_id:
+                # Adding a second factor on the strength of a session cookie
+                # alone would let someone holding a stolen session tie the
+                # account to their own phone. Ask for the password first.
+                return await _page(
+                    redis,
+                    request,
+                    "login.html",
+                    {
+                        "flow_id": flow_id,
+                        "client_id": client.client_id,
+                        **_branding(client),
+                        "allow_signup": client.allow_signup,
+                        "show_totp": False,
+                        "error": "This application needs two-step sign-in. Sign in again to set it up.",
+                    },
+                    status_code=401,
+                )
+            return await _start_mfa_setup(request, redis, flow_id, client, user)
 
     result = await db.execute(
         select(Consent).where(
@@ -927,3 +959,123 @@ async def resend_while_waiting(
         resent=await _send_verification_once(redis, user), continue_secret=continue_secret,
     )
 
+
+
+# --- Setting up two-step sign-in for an application that requires it ---
+
+# As long as the setup secret itself is held (see app/auth/mfa.py).
+MFA_SETUP_WAIT_SECONDS = totp.SETUP_TTL_SECONDS
+
+
+async def _mfa_setup_page(
+    request: Request,
+    redis: Redis,
+    flow_id: str,
+    client: Client,
+    user: User,
+    *,
+    continue_secret: str,
+    error: str | None = None,
+    recovery_codes: list[str] | None = None,
+    status_code: int = 200,
+):
+    context = {
+        "flow_id": flow_id,
+        "client_id": client.client_id,
+        **_branding(client),
+        "continue_secret": continue_secret,
+        "error": error,
+        "recovery_codes": recovery_codes,
+    }
+    if not recovery_codes:
+        owner = f"user:{user.id}"
+        secret = await totp.pending_secret(redis, owner) or await totp.start_setup(redis, owner)
+        uri = totp.provisioning_uri(secret, user.email, get_settings().webauthn_rp_name)
+        context.update(qr=totp.qr_svg(uri), secret=secret)
+    return await _page(redis, request, "mfa_setup.html", context, status_code=status_code)
+
+
+async def _start_mfa_setup(request: Request, redis: Redis, flow_id: str, client: Client, user: User):
+    """Hold the sign-in while this person adds an authenticator app. Like the
+    email wait, resuming it takes a secret shown only to this browser."""
+    continue_secret = secrets.token_urlsafe(24)
+    key = f"{FLOW_KEY_PREFIX}{flow_id}"
+    await totp.start_setup(redis, f"user:{user.id}")
+    async with redis.pipeline(transaction=True) as pipe:
+        await pipe.hset(
+            key, mapping={"mfa_user_id": str(user.id), "mfa_hash": _hash_secret(continue_secret)}
+        ).expire(key, MFA_SETUP_WAIT_SECONDS).execute()
+    log_event("mfa_setup_required", client_id=client.client_id, user_id=str(user.id))
+    return await _mfa_setup_page(request, redis, flow_id, client, user, continue_secret=continue_secret)
+
+
+async def _pending_mfa(db: AsyncSession, redis: Redis, flow_id: str, continue_secret: str) -> tuple[dict, User | None]:
+    flow = await redis.hgetall(f"{FLOW_KEY_PREFIX}{flow_id}")
+    expected = flow.get("mfa_hash", "")
+    if not flow.get("mfa_user_id") or not expected:
+        return flow, None
+    if not secrets.compare_digest(expected, _hash_secret(continue_secret or "")):
+        return flow, None
+    await bypass_tenant_rls(db)
+    return flow, await db.get(User, uuid.UUID(flow["mfa_user_id"]))
+
+
+@router.post("/mfa-setup")
+@limiter.limit(get_settings().rate_limit_login)
+async def finish_mfa_setup(
+    request: Request,
+    flow_id: str = Form(...),
+    continue_secret: str = Form(""),
+    code: str = Form(""),
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+):
+    flow, user = await _pending_mfa(db, redis, flow_id, continue_secret)
+    if user is None:
+        raise HTTPException(400, "invalid_request: this sign-in has expired -- start again from the application")
+    client = await _load_client(db, flow["client_id"])
+    if user.mfa_secret:
+        # Already on (another tab got there first): nothing left to set up.
+        return await continue_after_mfa_setup(request, flow_id, continue_secret, db, redis)
+    owner = f"user:{user.id}"
+    secret = await totp.pending_secret(redis, owner)
+    if not secret:
+        return await _start_mfa_setup(request, redis, flow_id, client, user)
+    # Wrong codes count toward the same lockout as the login form.
+    error, status = None, 200
+    if await login_locked(redis, user.email, client_ip(request)):
+        error, status = "Too many attempts. Try again in a few minutes.", 429
+    elif not await check_code(redis, owner, secret, code):
+        await record_login_failure(redis, user.email, client_ip(request))
+        error, status = "That code didn't match. Try the newest one.", 400
+    if error:
+        return await _mfa_setup_page(
+            request, redis, flow_id, client, user, continue_secret=continue_secret, error=error, status_code=status
+        )
+    codes, hashes = totp.new_recovery_codes()
+    user.mfa_secret, user.mfa_recovery_codes = secret, hashes
+    await db.commit()
+    await totp.finish_setup(redis, owner)
+    log_event("mfa_enabled", user_id=str(user.id), client_id=client.client_id, ip=client_ip(request), via="sign_in")
+    return await _mfa_setup_page(
+        request, redis, flow_id, client, user, continue_secret=continue_secret, recovery_codes=codes
+    )
+
+
+@router.post("/mfa-setup/continue")
+async def continue_after_mfa_setup(
+    request: Request,
+    flow_id: str = Form(...),
+    continue_secret: str = Form(""),
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+):
+    flow, user = await _pending_mfa(db, redis, flow_id, continue_secret)
+    if user is None:
+        raise HTTPException(400, "invalid_request: this sign-in has expired -- start again from the application")
+    if not user.mfa_secret:
+        client = await _load_client(db, flow["client_id"])
+        return await _mfa_setup_page(request, redis, flow_id, client, user, continue_secret=continue_secret)
+    await redis.hdel(f"{FLOW_KEY_PREFIX}{flow_id}", "mfa_user_id", "mfa_hash")
+    auth_time = int(flow["auth_time"]) if flow.get("auth_time") else None
+    return await _continue_flow(request, db, redis, flow_id, str(user.id), auth_time=auth_time)

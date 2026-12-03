@@ -555,6 +555,24 @@ function SignInSection({
         }
       />
       <SettingRow
+        title="Require two-step sign-in"
+        hint={
+          client.require_mfa
+            ? "On: everyone enters a code from an authenticator app. People who haven't set one up are walked through it right after their password."
+            : "Off: two-step sign-in is up to each person, from their account page."
+        }
+        control={
+          <Switch
+            label="Require two-step sign-in"
+            checked={client.require_mfa}
+            disabled={flipping !== null}
+            onChange={(on) =>
+              flip("toggle-require-mfa", on ? "Two-step sign-in is now required" : "Two-step sign-in is now optional")
+            }
+          />
+        }
+      />
+      <SettingRow
         title="Let people create their own account"
         hint={
           client.allow_signup
