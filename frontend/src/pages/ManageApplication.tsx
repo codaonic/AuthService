@@ -61,6 +61,9 @@ interface Draft {
   backchannelUri: string;
   signupTeamId: string;
   rolesClaim: string;
+  /** Minutes / hours as typed; blank = the server's lifetime. */
+  accessTtlMinutes: string;
+  refreshTtlHours: string;
 }
 
 function draftFrom(client: Client): Draft {
@@ -81,8 +84,13 @@ function draftFrom(client: Client): Draft {
     backchannelUri: client.backchannel_logout_uri ?? "",
     signupTeamId: client.signup_team_id ?? "",
     rolesClaim: client.roles_claim || "roles",
+    accessTtlMinutes: client.access_token_ttl_seconds ? String(client.access_token_ttl_seconds / 60) : "",
+    refreshTtlHours: client.refresh_token_ttl_seconds ? String(client.refresh_token_ttl_seconds / 3600) : "",
   };
 }
+
+const typedSeconds = (value: string, unitSeconds: number) =>
+  value.trim() ? Math.round(Number(value) * unitSeconds) : 0;
 
 const ttlSeconds = (d: Draft) => (d.ttlEnabled ? durationSeconds(d.ttlValue, d.ttlUnit) : 0);
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
@@ -102,7 +110,13 @@ function changedSections(draft: Draft, client: Client): Set<Section> {
     changed.add("signin");
   if (draft.rolesClaim !== saved.rolesClaim) changed.add("roles");
   if (draft.logoUrl !== saved.logoUrl || draft.brandColor !== saved.brandColor) changed.add("appearance");
-  if (draft.scope !== saved.scope || draft.thumbprint !== saved.thumbprint || draft.embedOrigins !== saved.embedOrigins)
+  if (
+    draft.scope !== saved.scope ||
+    draft.thumbprint !== saved.thumbprint ||
+    draft.embedOrigins !== saved.embedOrigins ||
+    typedSeconds(draft.accessTtlMinutes, 60) !== client.access_token_ttl_seconds ||
+    typedSeconds(draft.refreshTtlHours, 3600) !== client.refresh_token_ttl_seconds
+  )
     changed.add("advanced");
   return changed;
 }
@@ -199,6 +213,8 @@ export function ManageApplication({
         backchannel_logout_uri: draft.backchannelUri,
         signup_team_id: draft.signupTeamId,
         roles_claim: draft.rolesClaim,
+        access_token_ttl_seconds: typedSeconds(draft.accessTtlMinutes, 60),
+        refresh_token_ttl_seconds: typedSeconds(draft.refreshTtlHours, 3600),
         ...(sameSet(draft.grants, saved.grants) ? {} : { grant_types: draft.grants }),
       });
       resetAfterReload.current = true;
@@ -1355,6 +1371,47 @@ function AdvancedSection({
           <input id="manage-scope" value={draft.scope} onChange={(e) => set("scope", e.target.value)} placeholder="openid profile email" />
           <span className="field__hint">Leave blank for the default access level.</span>
         </div>
+        <div className="field">
+          <label htmlFor="manage-access-ttl">
+            Access tokens last <span className="field__hint">(minutes)</span>
+          </label>
+          <input
+            id="manage-access-ttl"
+            type="number"
+            min={1}
+            max={client.server_access_token_ttl_seconds / 60}
+            style={{ maxWidth: 140 }}
+            value={draft.accessTtlMinutes}
+            onChange={(e) => set("accessTtlMinutes", e.target.value)}
+            placeholder={String(client.server_access_token_ttl_seconds / 60)}
+          />
+          <span className="field__hint">
+            Blank: the server's {describeDuration(client.server_access_token_ttl_seconds)}. Can only be shorter. A
+            stolen token is useful for less time; the app refreshes more often.
+          </span>
+        </div>
+        {client.grant_types.includes("refresh_token") && (
+          <div className="field">
+            <label htmlFor="manage-refresh-ttl">
+              Stay signed in while idle for <span className="field__hint">(hours)</span>
+            </label>
+            <input
+              id="manage-refresh-ttl"
+              type="number"
+              min={1}
+              max={client.server_refresh_token_ttl_seconds / 3600}
+              style={{ maxWidth: 140 }}
+              value={draft.refreshTtlHours}
+              onChange={(e) => set("refreshTtlHours", e.target.value)}
+              placeholder={String(client.server_refresh_token_ttl_seconds / 3600)}
+            />
+            <span className="field__hint">
+              How long a refresh token lasts unused. Blank: the server's{" "}
+              {describeDuration(client.server_refresh_token_ttl_seconds)}. Can only be shorter. The sign-in timeout on
+              the Sign-in tab still caps the total.
+            </span>
+          </div>
+        )}
         {client.grant_types.includes("authorization_code") && (
           <EmbedOriginsField value={draft.embedOrigins} onChange={(v) => set("embedOrigins", v)} />
         )}

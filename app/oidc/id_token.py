@@ -15,6 +15,7 @@ from joserfc import jwt
 from app.config import get_settings
 from app.db.models import User
 from app.oidc.keys import get_key_manager
+from app.oidc.tokens import app_ttl
 
 # Claim names an app may not choose for its roles: they mean something else.
 RESERVED_CLAIMS = frozenset(
@@ -71,7 +72,9 @@ def mint_id_token(
     sid: str | None = None,
     roles: list[str] | None = None,
     roles_claim: str = "roles",
+    ttl: int | None = None,
 ) -> str:
+    """`ttl`: the application's own access-token lifetime, if it has one."""
     settings = get_settings()
     kid, key = get_key_manager().signing_key()
     now = int(time.time())
@@ -81,7 +84,7 @@ def mint_id_token(
         "aud": client_id,
         "azp": client_id,
         "iat": now,
-        "exp": now + settings.access_token_ttl_seconds,
+        "exp": now + app_ttl(ttl, settings.access_token_ttl_seconds),
         "jti": str(uuid.uuid4()),
         "at_hash": _left_half_hash(access_token),
         **profile_claims(user, set(scope.split())),

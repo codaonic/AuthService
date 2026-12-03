@@ -158,6 +158,11 @@ def _client_json(client: Client, pool_name: str) -> dict:
         ),
         "cimd_fetched_at": client.cimd_fetched_at.isoformat() if client.cimd_fetched_at else None,
         "session_ttl_seconds": client.session_ttl_seconds,
+        # 0 = the deployment-wide lifetime, also given here for the console.
+        "access_token_ttl_seconds": client.access_token_ttl_seconds,
+        "refresh_token_ttl_seconds": client.refresh_token_ttl_seconds,
+        "server_access_token_ttl_seconds": get_settings().access_token_ttl_seconds,
+        "server_refresh_token_ttl_seconds": get_settings().refresh_token_ttl_seconds,
         "post_logout_redirect_uris": client.post_logout_redirect_uris or [],
         "embed_origins": client.embed_origins or [],
         # What actually may embed: its redirect URIs' sites plus embed_origins.
@@ -191,6 +196,22 @@ async def _validated_signup_team(db: AsyncSession, team_id: str) -> uuid.UUID | 
     if team is None:
         raise HTTPException(400, "That team no longer exists")
     return team.id
+
+
+MIN_ACCESS_TOKEN_TTL_SECONDS = 60
+MIN_REFRESH_TOKEN_TTL_SECONDS = 5 * 60
+
+
+def _validated_token_ttl(seconds: int, kind: str, minimum: int, server_seconds: int) -> int:
+    """An app's own token lifetime: 0 (the deployment-wide one) or shorter
+    than it. Never longer -- see Client.access_token_ttl_seconds."""
+    if seconds == 0:
+        return 0
+    if not minimum <= seconds <= server_seconds:
+        raise HTTPException(
+            400, f"The {kind} lifetime must be between {minimum} and {server_seconds} seconds (the server's own), or 0 for the server's"
+        )
+    return seconds
 
 
 def _validated_session_ttl(seconds: int) -> int:
@@ -888,6 +909,8 @@ class EditClientBody(BaseModel):
     roles_claim: str | None = None
     backchannel_logout_uri: str | None = None
     signup_team_id: str | None = None  # "" = no team
+    access_token_ttl_seconds: int | None = None  # 0 = the server's
+    refresh_token_ttl_seconds: int | None = None
 
 
 @router.patch("/clients/{client_id}")
@@ -918,6 +941,15 @@ async def api_edit_client(
         client.backchannel_logout_uri = check_logout_uri(body.backchannel_logout_uri)
     if body.signup_team_id is not None:
         client.signup_team_id = await _validated_signup_team(db, body.signup_team_id)
+    settings = get_settings()
+    if body.access_token_ttl_seconds is not None:
+        client.access_token_ttl_seconds = _validated_token_ttl(
+            body.access_token_ttl_seconds, "access token", MIN_ACCESS_TOKEN_TTL_SECONDS, settings.access_token_ttl_seconds
+        )
+    if body.refresh_token_ttl_seconds is not None:
+        client.refresh_token_ttl_seconds = _validated_token_ttl(
+            body.refresh_token_ttl_seconds, "refresh token", MIN_REFRESH_TOKEN_TTL_SECONDS, settings.refresh_token_ttl_seconds
+        )
     await db.commit()
     return _client_json(client, pool_name)
 

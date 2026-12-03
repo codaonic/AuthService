@@ -157,6 +157,7 @@ async def token_endpoint(
         email_verified=user.email_verified if user is not None else None,
         roles=roles,
         roles_claim=client.roles_claim or "roles",
+        ttl=client.access_token_ttl_seconds,
     )
     log_event(
         "token_issued",
@@ -185,11 +186,13 @@ async def token_endpoint(
             sid=sid,
             roles=roles,
             roles_claim=client.roles_claim or "roles",
+            ttl=client.access_token_ttl_seconds,
         )
 
     if grant_type != "client_credentials":
         response["refresh_token"] = await issue_refresh_token(
-            db, redis, subject, client_id, resource, scope=scope, auth_time=auth_time, max_age=session_ttl, sid=sid
+            db, redis, subject, client_id, resource, scope=scope, auth_time=auth_time, max_age=session_ttl, sid=sid,
+            ttl=client.refresh_token_ttl_seconds,
         )
 
     return response

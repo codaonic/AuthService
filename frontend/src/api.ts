@@ -108,6 +108,11 @@ export interface Client {
   previous_secret_expires_at: string | null;
   cimd_fetched_at: string | null;
   session_ttl_seconds: number;
+  /** This app's own token lifetimes; 0 = the server's (given alongside). */
+  access_token_ttl_seconds: number;
+  refresh_token_ttl_seconds: number;
+  server_access_token_ttl_seconds: number;
+  server_refresh_token_ttl_seconds: number;
   post_logout_redirect_uris: string[];
   /** Extra sites, beyond its redirect URIs' sites, that may embed its sign-in. */
   embed_origins: string[];

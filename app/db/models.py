@@ -163,6 +163,13 @@ class Client(Base):
     # refresh-token lifetimes apply. The admin console turns it on for
     # websites, at DEFAULT_CLIENT_SESSION_TTL_SECONDS.
     session_ttl_seconds: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # This app's own access-token and refresh-token lifetimes; 0 = the
+    # deployment-wide ACCESS_TOKEN_TTL_SECONDS / REFRESH_TOKEN_TTL_SECONDS.
+    # Only ever shorter than those (see app/oidc/tokens.py's app_ttl): how
+    # long a logout or revocation is remembered is sized to the
+    # deployment-wide values, so a longer token could outlive it.
+    access_token_ttl_seconds: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    refresh_token_ttl_seconds: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Where /logout may send the browser back to for this application.
     post_logout_redirect_uris: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     # Web origins (scheme://host[:port]) allowed to embed this application's

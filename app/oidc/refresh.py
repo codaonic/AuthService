@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.models import RefreshToken
+from app.oidc.tokens import app_ttl
 
 REFRESH_KEY_PREFIX = "refresh:"
 
@@ -29,8 +30,10 @@ async def issue_refresh_token(
     auth_time: int | None = None,
     max_age: int | None = None,
     sid: str | None = None,
+    ttl: int | None = None,
 ) -> str:
-    """`auth_time` + `max_age` cap the token at the application's sign-in
+    """`ttl` is the application's own refresh-token lifetime, if it has one.
+    `auth_time` + `max_age` cap the token at the application's sign-in
     timeout: it expires `max_age` seconds after the user authenticated, no
     matter how many times it is rotated in between.
     """
@@ -38,7 +41,7 @@ async def issue_refresh_token(
     token = secrets.token_urlsafe(48)
     token_hash = _hash_token(token)
     now = datetime.now(timezone.utc)
-    ttl = settings.refresh_token_ttl_seconds
+    ttl = app_ttl(ttl, settings.refresh_token_ttl_seconds)
     if auth_time and max_age:
         ttl = max(1, min(ttl, auth_time + max_age - round(now.timestamp())))
     expires_at = now + timedelta(seconds=ttl)
