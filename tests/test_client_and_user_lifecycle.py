@@ -149,6 +149,7 @@ async def test_admin_sign_out_user_revokes_sessions(client, db_session, redis_cl
 
 @pytest.mark.asyncio
 async def test_admin_can_toggle_user_status_from_ui(client, db_session):
+    await create_client(db_session, client_id="test-client")
     await create_user(db_session, email="alice@example.com", password="pw-12345!")
     await _login_admin(client, db_session)
 
@@ -160,11 +161,11 @@ async def test_admin_can_toggle_user_status_from_ui(client, db_session):
     user = result.scalars().first()
 
     resp = await client.get("/admin/api/users")
-    assert next(u for u in resp.json() if u["email"] == "alice@example.com")["status"] == "active"
+    assert next(u for u in resp.json()["items"] if u["email"] == "alice@example.com")["status"] == "active"
 
     await client.post(f"/admin/api/users/{user.id}/toggle-status")
     resp = await client.get("/admin/api/users")
-    assert next(u for u in resp.json() if u["email"] == "alice@example.com")["status"] == "disabled"
+    assert next(u for u in resp.json()["items"] if u["email"] == "alice@example.com")["status"] == "disabled"
 
 
 # --- Client branding renders on the login page ---
@@ -281,6 +282,8 @@ async def test_signup_through_restricted_client_auto_grants_access(client, db_se
         "/signup",
         data={
             "flow_id": flow_id,
+            "first_name": "Nia",
+            "last_name": "Park",
             "email": "newuser@example.com",
             "password": "pw-12345!",
             "confirm_password": "pw-12345!",
@@ -426,6 +429,8 @@ async def test_signup_can_set_role_when_selection_is_turned_on(client, db_sessio
         "/signup",
         data={
             "flow_id": flow_id,
+            "first_name": "Nia",
+            "last_name": "Park",
             "email": "newuser@example.com",
             "password": "pw-12345!",
             "confirm_password": "pw-12345!",

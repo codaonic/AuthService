@@ -122,7 +122,6 @@ async def test_cimd_full_flow_issues_a_token(client, db_session, monkeypatch):
     calls = {"n": 0}
     monkeypatch.setattr("app.oidc.cimd._fetch_document", _fake_httpx_client(_valid_doc(), calls))
     await create_resource(db_session, resource_id=RESOURCE)
-    await create_user(db_session, email="alice@example.com", password="pw-12345!")
 
     verifier, challenge = make_pkce_pair()
     resp = await client.get(
@@ -138,6 +137,9 @@ async def test_cimd_full_flow_issues_a_token(client, db_session, monkeypatch):
         },
     )
     flow_id = extract_hidden_value(resp.text, "flow_id")
+    # A CIMD client is in no login group, so only an account made through it
+    # can sign in to it -- and it exists only once /authorize resolved it.
+    await create_user(db_session, email="alice@example.com", password="pw-12345!", client_id=CLIENT_URL)
 
     login_resp = await client.post(
         "/login", data={"flow_id": flow_id, "email": "alice@example.com", "password": "pw-12345!"}

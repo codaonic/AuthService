@@ -3,6 +3,7 @@ from sqlalchemy import select
 
 from app import cli
 from app.db.models import Client, Resource, User, UserPool
+from tests.helpers import create_client
 
 
 def _args(**kwargs):
@@ -95,11 +96,21 @@ async def test_register_resource(db_session, monkeypatch):
 async def test_create_user(db_session, monkeypatch):
     monkeypatch.setattr(cli, "async_session_factory", lambda: db_session)
 
-    await cli.create_user(_args(email="cli-user@example.com", password="s3cret-password!"))
+    await create_client(db_session, client_id="shop")
+    await cli.create_user(_args(client_id="shop", email="cli-user@example.com", password="s3cret-password!"))
 
     result = await db_session.execute(select(User).where(User.email == "cli-user@example.com"))
     user = result.scalar_one()
-    assert user.email == "cli-user@example.com"
+    assert user.client_id == "shop"
+
+
+@pytest.mark.asyncio
+async def test_create_user_refuses_a_weak_password(db_session, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "async_session_factory", lambda: db_session)
+    await create_client(db_session, client_id="shop")
+    with pytest.raises(SystemExit):
+        await cli.create_user(_args(client_id="shop", email="weak@example.com", password="password1234"))
+    assert "too common" in capsys.readouterr().err
 
 
 @pytest.mark.asyncio
@@ -171,12 +182,14 @@ async def test_clients_with_different_pool_names_are_isolated(db_session, monkey
 
 
 @pytest.mark.asyncio
-async def test_list_pools(db_session, monkeypatch):
+async def test_list_pools(db_session, monkeypatch, capsys):
     monkeypatch.setattr(cli, "async_session_factory", lambda: db_session)
-    await cli.create_user(_args(email="a@example.com", password="s3cret-password!", user_pool="acme"))
+    # Login groups come from the applications put in them.
+    await create_client(db_session, client_id="acme-web", pool_name="acme")
+    await cli.list_pools(_args())
 
-    result = await db_session.execute(select(UserPool).where(UserPool.name == "acme"))
-    assert result.scalar_one() is not None
+    pool = (await db_session.execute(select(UserPool).where(UserPool.name == "acme"))).scalar_one()
+    assert f"acme\t{pool.id}" in capsys.readouterr().out
 
 
 @pytest.mark.asyncio

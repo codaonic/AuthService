@@ -138,7 +138,8 @@ async def test_login_with_passkey_full_flow(client, db_session):
 
 @pytest.mark.asyncio
 async def test_login_with_passkey_rejects_cross_pool_credential(client, db_session):
-    user = await create_user(db_session, email="alice@example.com", pool_name="other-pool")
+    await create_client(db_session, client_id="other-web", pool_name="other-pool")
+    user = await create_user(db_session, email="alice@example.com", client_id="other-web")
     db_session.add(
         WebAuthnCredential(
             user_id=user.id, credential_id=b"credential-123", public_key=b"public-key-bytes", sign_count=0

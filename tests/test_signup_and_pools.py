@@ -42,6 +42,8 @@ async def test_signup_creates_user_and_reaches_consent(client, db_session):
         "/signup",
         data={
             "flow_id": flow_id,
+            "first_name": "Nia",
+            "last_name": "Park",
             "email": "newuser@example.com",
             "password": "s3cret-password!",
             "confirm_password": "s3cret-password!",
@@ -62,6 +64,8 @@ async def test_signup_password_mismatch_rejected(client, db_session):
         "/signup",
         data={
             "flow_id": flow_id,
+            "first_name": "Nia",
+            "last_name": "Park",
             "email": "newuser@example.com",
             "password": "s3cret-password!",
             "confirm_password": "different-password!",
@@ -77,7 +81,14 @@ async def test_signup_short_password_rejected(client, db_session):
 
     resp = await client.post(
         "/signup",
-        data={"flow_id": flow_id, "email": "newuser@example.com", "password": "short", "confirm_password": "short"},
+        data={
+            "flow_id": flow_id,
+            "first_name": "Nia",
+            "last_name": "Park",
+            "email": "newuser@example.com",
+            "password": "short",
+            "confirm_password": "short",
+        },
     )
     assert resp.status_code == 400
     assert "at least" in resp.text
@@ -85,13 +96,15 @@ async def test_signup_short_password_rejected(client, db_session):
 
 @pytest.mark.asyncio
 async def test_signup_duplicate_email_in_same_pool_rejected(client, db_session):
-    await create_user(db_session, email="alice@example.com", password="s3cret-password!", pool_name="default")
     flow_id = await _start_flow(client, db_session, pool_name="default")
+    await create_user(db_session, email="alice@example.com", password="s3cret-password!", client_id="test-client")
 
     resp = await client.post(
         "/signup",
         data={
             "flow_id": flow_id,
+            "first_name": "Nia",
+            "last_name": "Park",
             "email": "alice@example.com",
             "password": "another-password!",
             "confirm_password": "another-password!",
@@ -103,13 +116,16 @@ async def test_signup_duplicate_email_in_same_pool_rejected(client, db_session):
 
 @pytest.mark.asyncio
 async def test_signup_same_email_allowed_in_different_pool(client, db_session):
-    await create_user(db_session, email="alice@example.com", password="s3cret-password!", pool_name="tenant-a")
+    await create_client(db_session, client_id="tenant-a-client", redirect_uris=(REDIRECT_URI,), pool_name="tenant-a")
+    await create_user(db_session, email="alice@example.com", password="s3cret-password!", client_id="tenant-a-client")
     flow_id = await _start_flow(client, db_session, client_id="tenant-b-client", pool_name="tenant-b")
 
     resp = await client.post(
         "/signup",
         data={
             "flow_id": flow_id,
+            "first_name": "Nia",
+            "last_name": "Park",
             "email": "alice@example.com",
             "password": "another-password!",
             "confirm_password": "another-password!",
@@ -121,9 +137,9 @@ async def test_signup_same_email_allowed_in_different_pool(client, db_session):
 
 @pytest.mark.asyncio
 async def test_login_works_across_clients_sharing_a_pool(client, db_session):
-    await create_user(db_session, email="alice@example.com", password="s3cret-password!", pool_name="acme")
     await create_client(db_session, client_id="acme-web", redirect_uris=(REDIRECT_URI,), pool_name="acme")
     await create_client(db_session, client_id="acme-mobile", redirect_uris=(REDIRECT_URI,), pool_name="acme")
+    await create_user(db_session, email="alice@example.com", password="s3cret-password!", client_id="acme-web")
     await create_resource(db_session, resource_id=RESOURCE)
     _, challenge = make_pkce_pair()
 
@@ -150,7 +166,8 @@ async def test_login_works_across_clients_sharing_a_pool(client, db_session):
 
 @pytest.mark.asyncio
 async def test_login_rejected_across_isolated_pools(client, db_session):
-    await create_user(db_session, email="alice@example.com", password="s3cret-password!", pool_name="tenant-a")
+    await create_client(db_session, client_id="tenant-a-client", redirect_uris=(REDIRECT_URI,), pool_name="tenant-a")
+    await create_user(db_session, email="alice@example.com", password="s3cret-password!", client_id="tenant-a-client")
     await create_client(db_session, client_id="tenant-b-client", redirect_uris=(REDIRECT_URI,), pool_name="tenant-b")
     await create_resource(db_session, resource_id=RESOURCE)
     _, challenge = make_pkce_pair()
@@ -178,8 +195,8 @@ async def test_login_rejected_across_isolated_pools(client, db_session):
 
 @pytest.mark.asyncio
 async def test_existing_session_not_reused_across_isolated_pools(client, db_session):
-    await create_user(db_session, email="alice@example.com", password="s3cret-password!", pool_name="tenant-a")
     await create_client(db_session, client_id="tenant-a-client", redirect_uris=(REDIRECT_URI,), pool_name="tenant-a")
+    await create_user(db_session, email="alice@example.com", password="s3cret-password!", client_id="tenant-a-client")
     await create_client(db_session, client_id="tenant-b-client", redirect_uris=(REDIRECT_URI,), pool_name="tenant-b")
     await create_resource(db_session, resource_id=RESOURCE)
     _, challenge = make_pkce_pair()

@@ -249,7 +249,8 @@ async def test_toggle_client_restrict_access(client, db_session):
 async def test_cannot_grant_access_to_a_user_from_a_different_pool(client, db_session):
     await _login_admin(client, db_session)
     await create_client(db_session, client_id="acme-web", pool_name="acme", restrict_access=True)
-    outsider = await create_user(db_session, email="outsider@example.com", pool_name="other-pool")
+    await create_client(db_session, client_id="other-web", pool_name="other-pool")
+    outsider = await create_user(db_session, email="outsider@example.com", client_id="other-web")
 
     resp = await client.post("/admin/api/clients/acme-web/access", json={"user_id": str(outsider.id)})
     assert resp.status_code == 400
@@ -259,13 +260,13 @@ async def test_cannot_grant_access_to_a_user_from_a_different_pool(client, db_se
 async def test_grant_and_list_and_revoke_client_access(client, db_session):
     await _login_admin(client, db_session)
     await create_client(db_session, client_id="acme-web", pool_name="acme", restrict_access=True)
-    user = await create_user(db_session, email="member@example.com", pool_name="acme")
+    user = await create_user(db_session, email="member@example.com", client_id="acme-web")
 
     resp = await client.post("/admin/api/clients/acme-web/access", json={"user_id": str(user.id)})
     assert resp.status_code == 201
 
     listing = await client.get("/admin/api/clients/acme-web/access")
-    assert listing.json() == [{"user_id": str(user.id), "email": "member@example.com"}]
+    assert listing.json() == [{"user_id": str(user.id), "email": "member@example.com", "expires_at": None}]
 
     resp = await client.delete(f"/admin/api/clients/acme-web/access/{user.id}")
     assert resp.status_code == 204
@@ -300,7 +301,7 @@ async def test_create_list_and_delete_client_role(client, db_session):
 async def test_assign_and_unassign_user_role(client, db_session):
     await _login_admin(client, db_session)
     await create_client(db_session, client_id="acme-web", pool_name="acme")
-    user = await create_user(db_session, email="member@example.com", pool_name="acme")
+    user = await create_user(db_session, email="member@example.com", client_id="acme-web")
     await client.post("/admin/api/clients/acme-web/roles", json={"name": "editor"})
 
     resp = await client.post(f"/admin/api/users/{user.id}/roles", json={"client_id": "acme-web", "role": "editor"})
@@ -321,7 +322,8 @@ async def test_assign_and_unassign_user_role(client, db_session):
 async def test_cannot_assign_a_role_from_a_different_login_group(client, db_session):
     await _login_admin(client, db_session)
     await create_client(db_session, client_id="acme-web", pool_name="acme")
-    outsider = await create_user(db_session, email="outsider@example.com", pool_name="other-pool")
+    await create_client(db_session, client_id="other-web", pool_name="other-pool")
+    outsider = await create_user(db_session, email="outsider@example.com", client_id="other-web")
     await client.post("/admin/api/clients/acme-web/roles", json={"name": "editor"})
 
     resp = await client.post(
@@ -334,7 +336,7 @@ async def test_cannot_assign_a_role_from_a_different_login_group(client, db_sess
 async def test_deleting_a_role_removes_its_assignments(client, db_session):
     await _login_admin(client, db_session)
     await create_client(db_session, client_id="acme-web", pool_name="acme")
-    user = await create_user(db_session, email="member@example.com", pool_name="acme")
+    user = await create_user(db_session, email="member@example.com", client_id="acme-web")
     await client.post("/admin/api/clients/acme-web/roles", json={"name": "editor"})
     await client.post(f"/admin/api/users/{user.id}/roles", json={"client_id": "acme-web", "role": "editor"})
 
@@ -478,11 +480,14 @@ async def test_delete_client_cascades_through_dependents(client, db_session):
     just because it has roles, access grants, consents, or tokens."""
     await _login_admin(client, db_session)
     await create_client(db_session, client_id="acme-web", restrict_access=True)
-    user = await create_user(db_session, email="member@example.com", pool_name="default")
+    await create_client(db_session, client_id="acme-mobile")  # same login group; its people stay
+    user = await create_user(db_session, email="member@example.com", client_id="acme-mobile")
 
-    await client.post("/admin/api/clients/acme-web/access", json={"user_id": str(user.id)})
-    await client.post("/admin/api/clients/acme-web/roles", json={"name": "editor"})
-    await client.post(f"/admin/api/users/{user.id}/roles", json={"client_id": "acme-web", "role": "editor"})
+    # These must really succeed, or there is nothing for the delete to clean up.
+    assert (await client.post("/admin/api/clients/acme-web/access", json={"user_id": str(user.id)})).status_code == 201
+    assert (await client.post("/admin/api/clients/acme-web/roles", json={"name": "editor"})).status_code == 201
+    resp = await client.post(f"/admin/api/users/{user.id}/roles", json={"client_id": "acme-web", "role": "editor"})
+    assert resp.status_code == 201
 
     from app.db.models import Consent, RefreshToken
     from app.auth.passwords import hash_password
@@ -509,6 +514,7 @@ async def test_delete_client_cascades_through_dependents(client, db_session):
 @pytest.mark.asyncio
 async def test_create_user_via_admin(client, db_session):
     await _login_admin(client, db_session)
+    await create_client(db_session, client_id="shop")
 
     resp = await client.post(
         "/admin/api/users",
@@ -516,7 +522,7 @@ async def test_create_user_via_admin(client, db_session):
             "email": "newuser@example.com",
             "password": "s3cret-password!",
             "confirm_password": "s3cret-password!",
-            "user_pool": "default",
+            "client_id": "shop",
         },
     )
     assert resp.status_code == 201
@@ -531,6 +537,7 @@ async def test_create_user_via_admin(client, db_session):
 @pytest.mark.asyncio
 async def test_create_user_rejects_mismatched_passwords(client, db_session):
     await _login_admin(client, db_session)
+    await create_client(db_session, client_id="shop")
 
     resp = await client.post(
         "/admin/api/users",
@@ -538,7 +545,7 @@ async def test_create_user_rejects_mismatched_passwords(client, db_session):
             "email": "newuser@example.com",
             "password": "s3cret-password!",
             "confirm_password": "something-else!",
-            "user_pool": "default",
+            "client_id": "shop",
         },
     )
     assert resp.status_code == 400
@@ -547,6 +554,7 @@ async def test_create_user_rejects_mismatched_passwords(client, db_session):
 @pytest.mark.asyncio
 async def test_create_user_unverified_sends_verification_email(client, db_session, monkeypatch):
     await _login_admin(client, db_session)
+    await create_client(db_session, client_id="shop")
 
     sent = {}
 
@@ -561,7 +569,7 @@ async def test_create_user_unverified_sends_verification_email(client, db_sessio
             "email": "unverified@example.com",
             "password": "s3cret-password!",
             "confirm_password": "s3cret-password!",
-            "user_pool": "default",
+            "client_id": "shop",
             "email_verified": False,
         },
     )
@@ -587,9 +595,10 @@ async def test_edit_user_email(client, db_session):
 @pytest.mark.asyncio
 async def test_edit_user_blank_pool_keeps_current_group(client, db_session):
     await _login_admin(client, db_session)
-    user = await create_user(db_session, email="alice@example.com", pool_name="acme")
+    await create_client(db_session, client_id="acme-web", pool_name="acme")
+    user = await create_user(db_session, email="alice@example.com", client_id="acme-web")
 
-    resp = await client.patch(f"/admin/api/users/{user.id}", json={"email": "alice@example.com", "user_pool": ""})
+    resp = await client.patch(f"/admin/api/users/{user.id}", json={"email": "alice@example.com", "client_id": ""})
     assert resp.status_code == 200
     assert resp.json()["pool_name"] == "acme"
 
@@ -597,18 +606,20 @@ async def test_edit_user_blank_pool_keeps_current_group(client, db_session):
 @pytest.mark.asyncio
 async def test_edit_user_moves_pool_and_revokes_sessions_and_tokens(client, db_session, redis_client):
     await _login_admin(client, db_session)
-    user = await create_user(db_session, email="alice@example.com", pool_name="acme")
+    await create_client(db_session, client_id="acme-web", pool_name="acme")
+    await create_client(db_session, client_id="contractors-web", pool_name="contractors")
+    user = await create_user(db_session, email="alice@example.com", client_id="acme-web")
 
     from app.auth.sessions import create_session
     from app.oidc.refresh import issue_refresh_token
 
     session_id = await create_session(redis_client, str(user.id))
     refresh_token = await issue_refresh_token(
-        db_session, redis_client, str(user.id), "test-client", "https://api.example.com", scope="profile"
+        db_session, redis_client, str(user.id), "acme-web", "https://api.example.com", scope="profile"
     )
 
     resp = await client.patch(
-        f"/admin/api/users/{user.id}", json={"email": "alice@example.com", "user_pool": "contractors"}
+        f"/admin/api/users/{user.id}", json={"email": "alice@example.com", "client_id": "contractors-web"}
     )
     assert resp.status_code == 200
     assert resp.json()["pool_name"] == "contractors"
@@ -622,11 +633,13 @@ async def test_edit_user_moves_pool_and_revokes_sessions_and_tokens(client, db_s
 @pytest.mark.asyncio
 async def test_edit_user_cannot_move_into_a_pool_with_email_collision(client, db_session):
     await _login_admin(client, db_session)
-    user = await create_user(db_session, email="alice@example.com", pool_name="acme")
-    await create_user(db_session, email="alice@example.com", pool_name="contractors")
+    await create_client(db_session, client_id="acme-web", pool_name="acme")
+    await create_client(db_session, client_id="contractors-web", pool_name="contractors")
+    user = await create_user(db_session, email="alice@example.com", client_id="acme-web")
+    await create_user(db_session, email="alice@example.com", client_id="contractors-web")
 
     resp = await client.patch(
-        f"/admin/api/users/{user.id}", json={"email": "alice@example.com", "user_pool": "contractors"}
+        f"/admin/api/users/{user.id}", json={"email": "alice@example.com", "client_id": "contractors-web"}
     )
     assert resp.status_code == 400
 
@@ -634,6 +647,7 @@ async def test_edit_user_cannot_move_into_a_pool_with_email_collision(client, db
 @pytest.mark.asyncio
 async def test_delete_user_hard_deletes(client, db_session):
     await _login_admin(client, db_session)
+    await create_client(db_session, client_id="test-client")
     user = await create_user(db_session, email="gone@example.com")
     user_id = user.id
 
@@ -641,7 +655,7 @@ async def test_delete_user_hard_deletes(client, db_session):
     assert resp.status_code == 204
 
     listing = await client.get("/admin/api/users")
-    assert all(u["email"] != "gone@example.com" for u in listing.json())
+    assert all(u["email"] != "gone@example.com" for u in listing.json()["items"])
 
     from app.db.models import User as UserModel
     assert (await db_session.get(UserModel, user_id)) is None

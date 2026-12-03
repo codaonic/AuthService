@@ -14,9 +14,9 @@ def make_pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-async def create_user(
-    db_session, email="user@example.com", password="correct horse battery", pool_name="default", client_id="test-client"
-):
+async def create_user(db_session, email="user@example.com", password="correct horse battery", client_id="test-client"):
+    """A person registered with `client_id`; they're in that app's login group.
+    Create the app first (create_client) or the user belongs to no real app."""
     user = User(client_id=client_id, email=email, password_hash=hash_password(password))
     db_session.add(user)
     await db_session.commit()
