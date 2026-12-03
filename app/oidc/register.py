@@ -10,6 +10,7 @@ from app.config import get_settings
 from app.db.models import Client
 from app.db.session import get_db
 from app.middleware.rate_limit import limiter
+from app.oidc.redirect_uris import validated_redirect_uris
 from app.oidc.scope import self_registration_scope
 
 router = APIRouter()
@@ -38,6 +39,11 @@ async def register_client(
 ):
     if not set(body.grant_types).issubset(ALLOWED_GRANT_TYPES):
         raise HTTPException(400, "invalid_client_metadata: unsupported grant_types")
+
+    try:
+        validated_redirect_uris(body.redirect_uris)
+    except ValueError as exc:
+        raise HTTPException(400, f"invalid_redirect_uri: {exc}") from exc
 
     is_public = body.token_endpoint_auth_method == "none"
     if not is_public and "authorization_code" in body.grant_types and not body.redirect_uris:

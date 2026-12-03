@@ -245,3 +245,26 @@ async def test_cimd_does_not_follow_redirects(monkeypatch):
     monkeypatch.setattr(cimd, "_transport", lambda: moved)
     with pytest.raises(httpx.HTTPError):
         await cimd._fetch_document(CLIENT_URL)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("redirect_uris", [["javascript:alert(1)"], "https://client.example.com/callback"])
+async def test_cimd_refuses_a_document_with_bad_redirect_uris(client, db_session, monkeypatch, redirect_uris):
+    """A javascript: URI, or a bare string that `in` would substring-match."""
+    calls = {"n": 0}
+    monkeypatch.setattr("app.oidc.cimd._fetch_document", _fake_httpx_client(_valid_doc(redirect_uris=redirect_uris), calls))
+    await create_resource(db_session, resource_id=RESOURCE)
+
+    resp = await client.get(
+        "/authorize",
+        params={
+            "response_type": "code",
+            "client_id": CLIENT_URL,
+            "redirect_uri": "https://client.example.com/c",
+            "resource": RESOURCE,
+            "code_challenge": "abc",
+            "code_challenge_method": "S256",
+        },
+    )
+    assert resp.status_code == 400
+    assert (await db_session.execute(select(Client).where(Client.client_id == CLIENT_URL))).scalar_one_or_none() is None

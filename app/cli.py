@@ -12,6 +12,7 @@ from app.db.session import async_session_factory
 from app.db.tenant import bypass_tenant_rls
 from app.oidc.embed import normalize_origin
 from app.oidc.cimd import is_cimd_client_id
+from app.oidc.redirect_uris import validated_redirect_uris
 
 
 async def register_client(args: argparse.Namespace) -> None:
@@ -24,6 +25,7 @@ async def register_client(args: argparse.Namespace) -> None:
     is_public = args.type == "public"
     client_secret = None if is_public else (args.secret or secrets.token_urlsafe(32))
     try:
+        validated_redirect_uris(args.redirect_uri or [], allow_private_http=True)
         embed_origins = [normalize_origin(o) for o in args.embed_origin or []]
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)

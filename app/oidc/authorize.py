@@ -35,6 +35,7 @@ from app.middleware.rate_limit import limiter
 from app.oidc import embed as embedding
 from app.oidc.cimd import is_cimd_client_id, resolve_cimd_client
 from app.oidc.id_token import public_sid
+from app.oidc.redirect_uris import is_dangerous
 from app.oidc.scope import resolve_scope
 
 router = APIRouter()
@@ -280,7 +281,9 @@ async def authorize(
         redirect_uri = origin
     elif response_mode != "query":
         raise HTTPException(400, "unsupported_response_mode")
-    elif redirect_uri is None or redirect_uri not in client.redirect_uris:
+    elif redirect_uri is None or redirect_uri not in client.redirect_uris or is_dangerous(redirect_uri):
+        # is_dangerous: a javascript: or data: URI saved before such URIs
+        # were refused (see app/oidc/redirect_uris.py) is still never used.
         raise HTTPException(400, "invalid_redirect_uri")
     scope = _resolve_requested_scope(scope, client)
     resource = resource or client.client_id

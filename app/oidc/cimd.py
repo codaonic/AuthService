@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import log_event
 from app.config import get_settings
 from app.db.models import Client
+from app.oidc.redirect_uris import validated_redirect_uris
 from app.oidc.scope import self_registration_scope
 
 logger = logging.getLogger("app.oidc.cimd")
@@ -192,7 +193,13 @@ async def resolve_cimd_client(db: AsyncSession, client_id: str) -> Client:
     if doc.get("client_id") != client_id:
         raise HTTPException(400, "invalid_client_metadata: document client_id does not match its URL")
 
-    redirect_uris = doc.get("redirect_uris") or []
+    try:
+        redirect_uris = validated_redirect_uris(doc.get("redirect_uris") or [])
+    except ValueError as exc:
+        if existing is not None:
+            logger.warning("CIMD document for %s has bad redirect_uris, serving cached copy: %s", client_id, exc)
+            return existing
+        raise HTTPException(400, f"invalid_client_metadata: {exc}") from exc
     grant_types = [g for g in doc.get("grant_types", ["authorization_code"]) if g in ALLOWED_GRANT_TYPES]
     if not grant_types:
         grant_types = ["authorization_code"]

@@ -18,6 +18,7 @@ from app.admin.auth import get_current_admin
 from app.admin.analytics import analytics, outcome
 from app.audit import LIVE_CHANNEL, client_ip, log_event, record_failed_login, recent_events
 from app.auth.password_policy import check_new_password
+from app.oidc.redirect_uris import validated_redirect_uris
 from app.auth.identity import email_taken, emails_clashing_on_join, normalize_email
 from app.auth.teams import has_app_access
 from app.oidc.backchannel import check_logout_uri
@@ -205,6 +206,14 @@ def _validated_session_ttl(seconds: int) -> int:
 
 def _split_lines(value: str) -> list[str]:
     return [line.strip() for line in value.splitlines() if line.strip()]
+
+
+def _redirect_uris(value: str) -> list[str]:
+    """One redirect URI per line, checked -- see app/oidc/redirect_uris.py."""
+    try:
+        return validated_redirect_uris(_split_lines(value), allow_private_http=True)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 def _embed_origins(value: str) -> list[str]:
@@ -830,7 +839,7 @@ async def api_create_client(
         client_name=body.client_name.strip() or None,
         client_secret_hash=await hash_password_async(client_secret) if client_secret else None,
         client_type=body.client_type,
-        redirect_uris=[u.strip() for u in body.redirect_uris.splitlines() if u.strip()],
+        redirect_uris=_redirect_uris(body.redirect_uris),
         grant_types=[],
         allowed_scope=body.scope,
         registration_method="static",
@@ -840,7 +849,7 @@ async def api_create_client(
         logo_url=body.logo_url.strip() or None,
         brand_color=body.brand_color.strip() or None,
         session_ttl_seconds=session_ttl,
-        post_logout_redirect_uris=_split_lines(body.post_logout_redirect_uris),
+        post_logout_redirect_uris=_redirect_uris(body.post_logout_redirect_uris),
         embed_origins=_embed_origins(body.embed_origins),
         # The group says nobody gets into its new apps until chosen.
         restrict_access=bool(pool and pool.restrict_new_apps),
@@ -882,12 +891,12 @@ async def api_edit_client(
 ):
     client, pool_name = await _client_with_pool(db, client_id)
     client.client_name = body.client_name.strip() or None
-    client.redirect_uris = [u.strip() for u in body.redirect_uris.splitlines() if u.strip()]
+    client.redirect_uris = _redirect_uris(body.redirect_uris)
     client.allowed_scope = body.scope
     if body.session_ttl_seconds is not None:
         client.session_ttl_seconds = _validated_session_ttl(body.session_ttl_seconds)
     if body.post_logout_redirect_uris is not None:
-        client.post_logout_redirect_uris = _split_lines(body.post_logout_redirect_uris)
+        client.post_logout_redirect_uris = _redirect_uris(body.post_logout_redirect_uris)
     if body.embed_origins is not None:
         client.embed_origins = _embed_origins(body.embed_origins)
     if body.grant_types is not None:

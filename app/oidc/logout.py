@@ -14,6 +14,7 @@ from app.auth.sessions import get_session_user, sign_out_app
 from app.config import get_settings
 from app.db.models import Client
 from app.db.redis_client import get_redis
+from app.oidc.redirect_uris import is_dangerous
 from app.db.session import get_db
 from app.middleware.rate_limit import limiter
 from app.oidc.clients import get_and_validate_client
@@ -84,7 +85,9 @@ async def logout_redirect(
     client = (await db.execute(select(Client).where(Client.client_id == client_id))).scalar_one_or_none()
     if client is None:
         raise HTTPException(400, "invalid_client")
-    if post_logout_redirect_uri and post_logout_redirect_uri not in (client.post_logout_redirect_uris or []):
+    if post_logout_redirect_uri and (
+        post_logout_redirect_uri not in (client.post_logout_redirect_uris or []) or is_dangerous(post_logout_redirect_uri)
+    ):
         raise HTTPException(400, "invalid_request: post_logout_redirect_uri is not registered for this client")
 
     user_id = await get_session_user(redis, request.cookies.get(settings.session_cookie_name))
