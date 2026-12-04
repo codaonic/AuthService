@@ -7,10 +7,20 @@ existing callers that read it.
 
 import re
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+
+class Refused(HTTPException):
+    """A refusal whose response is the bare OAuth error (`invalid_grant`,
+    ...) but whose `reason` goes to the server log -- several different
+    causes share one error code, and only the log should tell them apart."""
+
+    def __init__(self, error: str, reason: str, status_code: int = 400):
+        super().__init__(status_code, error)
+        self.reason = reason
 
 OAUTH_PATHS = {"/token", "/introspect", "/revoke", "/register", "/userinfo"}
 ERROR_CODE = re.compile(r"^[a-z_]+$")

@@ -3,13 +3,13 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from fastapi import HTTPException
 from redis.asyncio import Redis
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.models import RefreshToken
+from app.oidc.errors import Refused
 from app.oidc.tokens import app_ttl
 
 REFRESH_KEY_PREFIX = "refresh:"
@@ -134,7 +134,7 @@ async def validate_and_rotate_refresh_token(
         data, _ = await pipe.hgetall(key).delete(key).execute()
     if data:
         if data["client_id"] != client_id:
-            raise HTTPException(400, "invalid_grant")
+            raise Refused("invalid_grant", "refresh token was issued to another application")
         # Postgres is the record: claim the row there too, only if it is
         # still live. Otherwise a second request that missed Redis could
         # claim it from Postgres in the meantime and both would succeed --
@@ -148,14 +148,14 @@ async def validate_and_rotate_refresh_token(
         await db.commit()
         if claimed.rowcount != 1:
             await _treat_replay_as_theft(db, redis, token_hash, client_id)
-            raise HTTPException(400, "invalid_grant")
+            raise Refused("invalid_grant", "refresh token already used or revoked (a reuse more than a few seconds later ends the sign-in)")
     else:
         # Redis may have lost it (restart without persistence): Postgres
         # holds every live token too.
         data = await _claim_from_database(db, token_hash, client_id)
     if not data:
         await _treat_replay_as_theft(db, redis, token_hash, client_id)
-        raise HTTPException(400, "invalid_grant")
+        raise Refused("invalid_grant", "refresh token unknown, expired, already used or revoked")
 
     return {
         "user_id": data["user_id"],

@@ -1,3 +1,5 @@
+import functools
+import logging
 import time
 import uuid
 
@@ -15,6 +17,7 @@ from app.db.session import get_db
 from app.db.tenant import bypass_tenant_rls
 from app.middleware.rate_limit import limiter
 from app.oidc.clients import client_auth, get_and_validate_client
+from app.oidc.errors import Refused
 from app.oidc.id_token import mint_id_token
 from app.oidc.pkce import verify_pkce
 from app.oidc.refresh import issue_refresh_token, validate_and_rotate_refresh_token
@@ -26,8 +29,40 @@ router = APIRouter()
 CODE_KEY_PREFIX = "code:"
 
 
+def _log_refusals(endpoint):
+    """Every refused /token request goes to the log with its reason: the
+    response only carries the bare OAuth error, and an app that keeps
+    failing (a refresh that never works, a code redeemed twice) is
+    otherwise invisible from the server side."""
+
+    @functools.wraps(endpoint)
+    async def wrapper(*args, **kwargs):
+        try:
+            return await endpoint(*args, **kwargs)
+        except HTTPException as exc:
+            if exc.status_code < 500:
+                request: Request = kwargs["request"]
+                try:
+                    caller, _ = client_auth(request, kwargs.get("client_id"), None)
+                except HTTPException:
+                    caller = kwargs.get("client_id")
+                log_event(
+                    "token_refused",
+                    level=logging.WARNING,
+                    grant_type=kwargs.get("grant_type"),
+                    client_id=caller,
+                    error=str(exc.detail),
+                    reason=getattr(exc, "reason", None),
+                    ip=client_ip(request),
+                )
+            raise
+
+    return wrapper
+
+
 @router.post("/token")
 @limiter.limit(get_settings().rate_limit_token)
+@_log_refusals
 async def token_endpoint(
     request: Request,
     grant_type: str = Form(...),
@@ -45,7 +80,7 @@ async def token_endpoint(
     client_id, client_secret = client_auth(request, client_id, client_secret)
     client = await get_and_validate_client(db, client_id, client_secret, request)
     if grant_type not in client.grant_types:
-        raise HTTPException(400, "unauthorized_client")
+        raise Refused("unauthorized_client", "this application isn't allowed this grant_type")
     if grant_type == "client_credentials" and (
         client.registration_method in ("dcr", "cimd")
         or (client.client_type != "confidential" and not client.mtls_cert_thumbprint)
@@ -53,7 +88,7 @@ async def token_endpoint(
         # Talking to the server as itself needs proof of being this client --
         # a secret or a certificate. Also covers clients registered before
         # /register (or the admin create form) stopped allowing it.
-        raise HTTPException(400, "unauthorized_client")
+        raise Refused("unauthorized_client", "only an application with a secret or certificate may use client_credentials")
     session_ttl = client.session_ttl_seconds
     auth_time: int | None = None
     nonce: str | None = None
@@ -68,12 +103,12 @@ async def token_endpoint(
         async with redis.pipeline(transaction=True) as pipe:
             auth_code, _ = await pipe.hgetall(key).delete(key).execute()
         if not auth_code or auth_code["client_id"] != client_id:
-            raise HTTPException(400, "invalid_grant")
+            raise Refused("invalid_grant", "authorization code unknown, expired, already used, or issued to another application")
 
         if redirect_uri and redirect_uri != auth_code["redirect_uri"]:
-            raise HTTPException(400, "invalid_grant")
+            raise Refused("invalid_grant", "redirect_uri differs from the one the code was issued for")
         if not verify_pkce(auth_code["code_challenge"], code_verifier):
-            raise HTTPException(400, "invalid_grant")
+            raise Refused("invalid_grant", "code_verifier doesn't match the code_challenge (PKCE)")
 
         subject = auth_code["user_id"]
         resource = auth_code["resource"]
@@ -107,9 +142,9 @@ async def token_endpoint(
             # Issued before sign-in times were recorded: there's no way to
             # tell how old the sign-in is, so the timeout can't be honoured
             # -- the user signs in again (once).
-            raise HTTPException(400, "invalid_grant")
+            raise Refused("invalid_grant", "refresh token predates recorded sign-in times and the application has a sign-in timeout")
         if auth_time and session_ttl and time.time() > auth_time + session_ttl:
-            raise HTTPException(400, "invalid_grant")
+            raise Refused("invalid_grant", "the application's sign-in timeout has passed")
 
     else:
         raise HTTPException(400, "unsupported_grant_type")
@@ -124,7 +159,7 @@ async def token_endpoint(
         await bypass_tenant_rls(db)
         user = await db.get(User, uuid.UUID(subject))
         if user is None or user.status != "active":
-            raise HTTPException(400, "invalid_grant")
+            raise Refused("invalid_grant", "the account is disabled or no longer exists")
         # Access taken away after sign-in (moved out of the login group, or
         # removed from a restricted app's allow-list) stops new tokens too,
         # not just new sign-ins.
@@ -133,7 +168,7 @@ async def token_endpoint(
         if not await _user_can_access_client(db, user, client) or (
             client.restrict_access and not await _has_client_access(db, client_id, subject)
         ):
-            raise HTTPException(400, "invalid_grant")
+            raise Refused("invalid_grant", "the person no longer has access to this application")
 
     if resource:
         # Only gates a resource an admin explicitly catalogued and then
