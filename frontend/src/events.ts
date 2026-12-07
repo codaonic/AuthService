@@ -84,6 +84,7 @@ const DETAIL_LABELS: [string, string][] = [
   ["kind", "Kind"],
   ["ip", "IP"],
   ["user_id", "User ID"],
+  ["admin", "By"],
   ["admin_id", "By admin"],
 ];
 

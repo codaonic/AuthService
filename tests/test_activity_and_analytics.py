@@ -317,3 +317,44 @@ async def test_an_afternoon_event_is_counted_on_its_own_day(db_session):
     yesterday = next(d for d in series if d["day"] == today - 86400)
     assert yesterday["success"] == 1
 
+
+@pytest.mark.asyncio
+async def test_dashboard_compares_weeks_and_says_what_needs_attention(client, db_session):
+    await _login_admin(client, db_session)
+    day = 86400
+    await audit.store_events(
+        db_session,
+        [
+            _event("login_success", user_id="u-1"),
+            _event("login_success", user_id="u-1"),
+            _event("webauthn_login_success", user_id="u-2"),
+            _event("login_failure", "WARNING", email="x@example.com"),
+            _event("signup_success", user_id="u-3"),
+            _event("login_success", ts=time.time() - 10 * day, user_id="u-1"),  # the week before
+            _event(
+                "token_refused",
+                "WARNING",
+                client_id="openagent",
+                error="unauthorized_client",
+                reason="this application isn't allowed this grant_type",
+            ),
+        ],
+    )
+
+    data = (await client.get("/admin/api/dashboard")).json()
+    assert data["pulse"]["current"] == {"sign_ins": 3, "people": 2, "sign_ups": 1, "failed": 1}
+    assert data["pulse"]["previous"]["sign_ins"] == 1
+
+    titles = [item["title"] for item in data["attention"]]
+    assert any("openagent" in t and "(1× in 24 h)" in t for t in titles)
+    refused = next(i for i in data["attention"] if "openagent" in i["title"])
+    assert "Keep them signed in" in refused["detail"] and refused["to"] == "/admin/clients"
+    assert any("two-step" in t for t in titles)  # the test admin has none
+
+
+@pytest.mark.asyncio
+async def test_activity_names_the_admin_instead_of_their_id(client, db_session):
+    await _login_admin(client, db_session)
+    events = (await client.get("/admin/api/audit")).json()
+    login = next(e for e in events if e["event"] == "admin_login_success")
+    assert login["extra"]["admin"] == "admin@example.com" and "admin_id" not in login["extra"]

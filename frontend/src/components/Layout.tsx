@@ -114,12 +114,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
             >
               {theme === "dark" ? <SunIcon width={16} height={16} /> : <MoonIcon width={16} height={16} />}
             </button>
-          </div>
-          <form onSubmit={(e) => { e.preventDefault(); signOut(); }}>
-            <button type="submit" className="btn btn--secondary btn--block">
-              <SignOutIcon width={16} height={16} /> Sign out
+            <button type="button" className="theme-toggle" onClick={signOut} aria-label="Sign out" title="Sign out">
+              <SignOutIcon width={16} height={16} />
             </button>
-          </form>
+          </div>
         </div>
         </div>
       </nav>

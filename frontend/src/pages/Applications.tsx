@@ -82,7 +82,7 @@ export function Applications() {
     const byPool = new Map<string, string[]>();
     for (const c of clients) {
       if (!c.pool_name) continue; // standalone clients can't be shared
-      const label = c.client_name || "Unnamed application";
+      const label = c.client_name || c.client_id;
       byPool.set(c.pool_name, [...(byPool.get(c.pool_name) ?? []), label]);
     }
     return Array.from(byPool.entries()).map(([poolName, names]) => ({ poolName, label: names.join(", ") }));
@@ -248,7 +248,7 @@ export function Applications() {
         />
       ) : (
         <div className="table-wrap">
-          <table className="table">
+          <table className="table table--clickable">
             <thead>
               <tr>
                 <th>Application</th>
@@ -604,6 +604,12 @@ function SharingCard({
   );
 }
 
+/** What the application is, in the words used when adding one. */
+function kindOf(client: Client): string {
+  if (!client.grant_types.includes("authorization_code")) return "Service";
+  return client.client_type === "confidential" ? "Website" : "App or AI assistant";
+}
+
 function ClientRow({
   client,
   onManage,
@@ -618,12 +624,22 @@ function ClientRow({
   onDelete: () => void;
 }) {
   return (
-    <tr style={{ opacity: client.enabled ? 1 : 0.55 }}>
+    <tr
+      style={{ opacity: client.enabled ? 1 : 0.55 }}
+      tabIndex={0}
+      onClick={(e) => {
+        // Clicks on the row's own controls (copy, switch, menu) stay theirs.
+        if (!(e.target as HTMLElement).closest("button, a, input, label, [role=menu]")) onManage();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && e.target === e.currentTarget) onManage();
+      }}
+    >
       <td>
-        <div style={{ fontWeight: 600 }}>{client.client_name || <em style={{ fontWeight: 400 }}>Unnamed application</em>}</div>
+        {client.client_name && <div style={{ fontWeight: 600 }}>{client.client_name}</div>}
         <CopyableId value={client.client_id} max={32} />
       </td>
-      <td>{client.client_type}</td>
+      <td style={{ color: "var(--text-muted)" }}>{kindOf(client)}</td>
       <td>{client.pool_name ?? <span style={{ color: "var(--text-muted)", fontStyle: "italic" }}>Standalone</span>}</td>
       <td>
         <Badge variant={client.enabled ? "success" : "neutral"}>{client.enabled ? "Active" : "Disabled"}</Badge>
@@ -647,12 +663,10 @@ function ClientRow({
           <button type="button" className="btn btn--secondary" onClick={onManage}>
             Manage
           </button>
-          <button type="button" className="btn btn--danger" onClick={onDelete}>
-            Remove
-          </button>
           <Menu
             items={[
               { label: client.enabled ? "Disable" : "Re-enable", onSelect: onDisable, danger: client.enabled },
+              { label: "Remove…", onSelect: onDelete, danger: true },
             ]}
           />
         </div>

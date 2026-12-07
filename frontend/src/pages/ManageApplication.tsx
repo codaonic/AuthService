@@ -122,7 +122,7 @@ function changedSections(draft: Draft, client: Client): Set<Section> {
 }
 
 export function displayName(client: Client) {
-  return client.client_name || "Unnamed application";
+  return client.client_name || client.client_id;
 }
 
 export function ManageApplication({

@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin.auth import get_current_admin
 from app.admin.analytics import analytics, outcome
+from app.admin.overview import attention, pulse
 from app.audit import LIVE_CHANNEL, client_ip, log_event, record_failed_login, recent_events
 from app.auth.password_policy import check_new_password
 from app.oidc.clients import previous_secret_live
@@ -298,11 +299,20 @@ def _resource_json(resource: Resource) -> dict:
     }
 
 
-def _format_events(raw_events: list[dict]) -> list[dict]:
+async def _admin_emails(db: AsyncSession) -> dict[str, str]:
+    """Admin id -> email, so the Activity log names who did something
+    instead of showing an id. There are only ever a handful of admins."""
+    rows = await db.execute(select(AdminUser.id, AdminUser.email))
+    return {str(admin_id): email for admin_id, email in rows.all()}
+
+
+def _format_events(raw_events: list[dict], admin_emails: dict[str, str] | None = None) -> list[dict]:
     events = []
     for raw in raw_events:
         ts, level, event = raw["ts"], raw["level"], raw["event"]
         extra = {k: v for k, v in raw.items() if k not in ("id", "ts", "level", "event")}
+        if admin_emails and str(extra.get("admin_id")) in admin_emails:
+            extra["admin"] = admin_emails[str(extra.pop("admin_id"))]
         events.append(
             {
                 "id": raw.get("id"),
@@ -477,8 +487,10 @@ async def api_dashboard(
     week = await analytics(db, 7, top=0)
     return {
         "counts": counts,
-        "recent": _format_events(await recent_events(db, 8)),
+        "recent": _format_events(await recent_events(db, 8), await _admin_emails(db)),
         "week": {"totals": week["totals"], "series": week["series"]},
+        "pulse": await pulse(db),
+        "attention": await attention(db, admin),
         "email_links": {"smtp_configured": is_smtp_configured(), "links": await held_links(redis)},
     }
 
@@ -1846,6 +1858,7 @@ async def api_stream(
     """Activity log events as they happen (Server-Sent Events), so open
     console pages update without a refresh. Ends when the admin signs out."""
     session_id = request.cookies.get(get_settings().admin_session_cookie_name)
+    admin_emails = await _admin_emails(db)
     # Nothing below needs the database; don't hold a connection open as long
     # as the page is.
     await db.close()
@@ -1859,7 +1872,7 @@ async def api_stream(
             while not await request.is_disconnected():
                 message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=_STREAM_HEARTBEAT_SECONDS)
                 if message and message["type"] == "message":
-                    [event] = _format_events([json.loads(message["data"])])
+                    [event] = _format_events([json.loads(message["data"])], admin_emails)
                     yield f"data: {json.dumps(event, default=str)}\n\n"
                 else:
                     yield ": still here\n\n"
@@ -1892,7 +1905,9 @@ async def api_audit_log(
     db: AsyncSession = Depends(get_db),
 ):
     """Newest first. Pass the last entry's `ts` as `before` for the next page."""
-    return _format_events(await recent_events(db, min(max(limit, 1), 500), before=before, outcome=outcome, search=q))
+    return _format_events(
+        await recent_events(db, min(max(limit, 1), 500), before=before, outcome=outcome, search=q), await _admin_emails(db)
+    )
 
 
 # --- Admin's own account ---

@@ -231,6 +231,22 @@ export interface DashboardData {
   recent: AuditEvent[];
   week: { totals: OutcomeCounts; series: DayCounts[] };
   email_links: { smtp_configured: boolean; links: HeldEmailLink[] };
+  pulse: { current: WeekPulse; previous: WeekPulse };
+  attention: AttentionItem[];
+}
+
+export interface WeekPulse {
+  sign_ins: number;
+  people: number;
+  sign_ups: number;
+  failed: number;
+}
+
+export interface AttentionItem {
+  level: "danger" | "warning" | "info";
+  title: string;
+  detail: string;
+  to: string | null;
 }
 
 export interface Analytics {
