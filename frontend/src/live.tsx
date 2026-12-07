@@ -22,28 +22,54 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<LiveStatus>("connecting");
 
   useEffect(() => {
-    // EventSource reconnects by itself (the server asks for 3 seconds).
-    const source = new EventSource("/admin/api/stream");
+    // EventSource reconnects by itself after a dropped connection (the
+    // server asks for 3 seconds), but gives up for good when a reconnect is
+    // answered with an error -- a 401 once the session has ended, or a 502
+    // from a proxy while the server restarts. Then this opens a new one,
+    // waiting longer each time, or goes to sign-in if the session is gone.
+    let source: EventSource | null = null;
+    let retry: number | undefined;
+    let attempts = 0;
     let dropped = false;
+    let stopped = false;
     const emit = (m: LiveMessage) => listeners.current.forEach((l) => l(m));
 
-    source.onopen = () => {
-      setStatus("live");
-      if (dropped) emit("resync");
-      dropped = false;
+    const connect = () => {
+      source = new EventSource("/admin/api/stream");
+      source.onopen = () => {
+        attempts = 0;
+        setStatus("live");
+        if (dropped) emit("resync");
+        dropped = false;
+      };
+      source.onerror = async () => {
+        dropped = true;
+        setStatus("reconnecting");
+        if (source?.readyState !== EventSource.CLOSED || stopped) return;
+        const me = await fetch("/admin/api/me", { credentials: "same-origin" }).catch(() => null);
+        if (stopped) return;
+        if (me?.status === 401) {
+          window.location.assign("/admin/login");
+          return;
+        }
+        attempts += 1;
+        retry = window.setTimeout(connect, Math.min(30_000, 2_000 * 2 ** Math.min(attempts, 4)));
+      };
+      source.onmessage = (e) => {
+        try {
+          emit(JSON.parse(e.data) as AuditEvent);
+        } catch {
+          /* not an event -- ignore */
+        }
+      };
     };
-    source.onerror = () => {
-      dropped = true;
-      setStatus("reconnecting");
+
+    connect();
+    return () => {
+      stopped = true;
+      window.clearTimeout(retry);
+      source?.close();
     };
-    source.onmessage = (e) => {
-      try {
-        emit(JSON.parse(e.data) as AuditEvent);
-      } catch {
-        /* not an event -- ignore */
-      }
-    };
-    return () => source.close();
   }, []);
 
   const subscribe = (listener: Listener) => {
