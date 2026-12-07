@@ -58,7 +58,9 @@ async def analytics(
     client_col = AuditEvent.data["client_id"].as_string()
     email_col = AuditEvent.data["email"].as_string()
     user_id_col = AuditEvent.data["user_id"].as_string()
-    day_col = cast(AuditEvent.ts / DAY, Integer)
+    # floor, not a plain cast: Postgres rounds a cast to the nearest whole
+    # number, which filed every afternoon (UTC) event under the next day.
+    day_col = cast(func.floor(AuditEvent.ts / DAY), Integer)
 
     filters = [AuditEvent.ts >= since]
     if client_id:

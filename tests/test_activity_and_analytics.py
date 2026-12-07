@@ -305,3 +305,15 @@ async def test_writer_publishes_events_for_open_consoles_and_stores_them(db_sess
 @pytest.mark.asyncio
 async def test_stream_needs_an_admin(client):
     assert (await client.get("/admin/api/stream")).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_an_afternoon_event_is_counted_on_its_own_day(db_session):
+    """A day is the whole number of days since 1970, rounded down: a cast
+    alone rounds to nearest on Postgres and moved afternoons to tomorrow."""
+    today = int(time.time() // 86400) * 86400
+    await audit.store_events(db_session, [_event("login_success", ts=today + 0.75 * 86400 - 86400)])
+    series = (await analytics(db_session, days=7))["series"]
+    yesterday = next(d for d in series if d["day"] == today - 86400)
+    assert yesterday["success"] == 1
+
