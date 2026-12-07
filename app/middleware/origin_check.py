@@ -43,7 +43,15 @@ class OriginCheckMiddleware(BaseHTTPMiddleware):
             allowed = {_origin_of(settings.issuer)} | {
                 _origin_of(o.strip()) for o in settings.trusted_origins.split(",") if o.strip()
             }
-            if origin is not None:
+            if origin == "null" and fetch_site == "same-origin":
+                # A page with `Referrer-Policy: no-referrer` (ours used to
+                # send it, a proxy may still add it) makes browsers send
+                # `Origin: null` even on its own form posts. Sec-Fetch-Site
+                # is set by the browser and can't be forged by a page, so it
+                # settles those; `null` from a sandboxed frame or another
+                # site arrives with cross-site and is still refused below.
+                pass
+            elif origin is not None:
                 if origin == "null" or origin.lower() not in allowed:
                     return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
             elif fetch_site in ("cross-site", "same-site"):

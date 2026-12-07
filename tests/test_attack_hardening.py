@@ -141,5 +141,5 @@ async def test_security_headers_are_set(client):
     assert resp.headers["X-Frame-Options"] == "DENY"
     assert resp.headers["Content-Security-Policy"] == "frame-ancestors 'none'"
     assert resp.headers["X-Content-Type-Options"] == "nosniff"
-    assert resp.headers["Referrer-Policy"] == "no-referrer"
+    assert resp.headers["Referrer-Policy"] == "same-origin"
     assert "Strict-Transport-Security" not in resp.headers  # plain-HTTP test server

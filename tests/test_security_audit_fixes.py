@@ -177,6 +177,8 @@ async def test_flow_id_alone_cannot_resume_a_verified_email_wait(client, db_sess
         {"Origin": "https://evil.test"},
         {"Origin": "https://sibling.example.com"},
         {"Origin": "null"},
+        {"Origin": "null", "Sec-Fetch-Site": "cross-site"},
+        {"Origin": "null", "Sec-Fetch-Site": "same-site"},
         {"Sec-Fetch-Site": "cross-site"},
         {"Sec-Fetch-Site": "same-site"},
     ],
@@ -208,6 +210,24 @@ async def test_same_origin_login_post_still_works(client, db_session):
         "/login",
         data={"flow_id": flow_id, "email": "alice@example.com", "password": "alice-password-1"},
         headers={"Origin": origin, "Sec-Fetch-Site": "same-origin"},
+    )
+    assert resp.status_code == 200
+    assert "auth_session" in resp.headers.get("set-cookie", "")
+
+
+@pytest.mark.asyncio
+async def test_own_form_post_with_null_origin_still_works(client, db_session):
+    """Under `Referrer-Policy: no-referrer` browsers send `Origin: null` on a
+    page's own form posts; the browser-set Sec-Fetch-Site still says
+    same-origin, so the sign-in goes through."""
+    from tests.test_password_reset import _get_flow_id
+
+    await create_user(db_session, email="alice@example.com", password="alice-password-1")
+    flow_id = await _get_flow_id(client, db_session)
+    resp = await client.post(
+        "/login",
+        data={"flow_id": flow_id, "email": "alice@example.com", "password": "alice-password-1"},
+        headers={"Origin": "null", "Sec-Fetch-Site": "same-origin"},
     )
     assert resp.status_code == 200
     assert "auth_session" in resp.headers.get("set-cookie", "")
