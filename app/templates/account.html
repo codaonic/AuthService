@@ -20,7 +20,7 @@
     <path d="M12 8v5"/>
     <circle cx="12" cy="16.3" r="1" fill="currentColor" stroke="none"/>
   </svg>
-  <span>You're not signed in. Sign in through the application you're using, then come back to this page to manage your passkeys.</span>
+  <span>You're not signed in. Sign in through the application you're using, then come back to this page to manage your passkeys. To delete your account without signing in, <a href="/account/delete">ask for a link by email</a>.</span>
 </div>
 {% else %}
 <p class="card__subtitle" style="margin-bottom:20px;">Signed in as <strong>{{ user.email }}</strong></p>
@@ -219,6 +219,12 @@
     <input type="hidden" name="credential" value="">
     <input type="hidden" name="nickname" value="">
   </form>
+</div>
+
+<div class="danger-zone">
+  <h2 class="account-section__title">Delete account</h2>
+  <p style="font-size:13.5px; margin:0 0 12px;">Permanently delete your account and its data. You'll be asked for your password.</p>
+  <a class="btn btn--secondary btn--block" href="/account/delete">Delete my account…</a>
 </div>
 {% endif %}
 {% endblock %}

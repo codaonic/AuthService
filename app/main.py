@@ -27,6 +27,7 @@ from app.oidc import errors as oauth_errors
 from app.oidc.keys import get_key_manager
 from app.oidc import (
     account_apps,
+    account_delete,
     account_mfa,
     authorize,
     discovery,
@@ -102,6 +103,7 @@ app.include_router(jwks.router)
 app.include_router(authorize.router)
 app.include_router(password_reset.router)
 app.include_router(webauthn.router)
+app.include_router(account_delete.router)
 app.include_router(token.router)
 app.include_router(register.router)
 app.include_router(revoke.router)

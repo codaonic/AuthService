@@ -81,3 +81,29 @@ async def revoke_recovery_tokens(redis: Redis, user_id: str, *, verification: bo
         if keys:
             await redis.delete(*keys)
         await redis.delete(index)
+
+
+ACCOUNT_DELETE_PREFIX = "account_delete:"
+
+
+async def create_account_deletion_token(redis: Redis, user_id: str, email: str) -> str:
+    """For deleting an account from a link, by someone who isn't signed in
+    (the web page app stores require). Same lifetime as a reset link."""
+    return await _create(redis, ACCOUNT_DELETE_PREFIX, user_id, email, get_settings().password_reset_ttl_seconds)
+
+
+async def consume_account_deletion_token(redis: Redis, token: str) -> tuple[str, str] | None:
+    return await _consume(redis, ACCOUNT_DELETE_PREFIX, token)
+
+
+async def peek_account_deletion_token(redis: Redis, token: str) -> tuple[str, str] | None:
+    """Read without using it up: the confirmation page shows whose account
+    it is before the person presses Delete."""
+    raw = await redis.get(f"{ACCOUNT_DELETE_PREFIX}{_hash_token(token)}")
+    if raw is None:
+        return None
+    try:
+        data = json.loads(raw)
+        return data["user_id"], data["email"]
+    except (ValueError, KeyError, TypeError):
+        return None

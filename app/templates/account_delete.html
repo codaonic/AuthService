@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+
+{% block title %}Delete your account{% endblock %}
+
+{% block icon %}
+<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M4 7h16"/>
+  <path d="M10 11v6M14 11v6"/>
+  <path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/>
+  <path d="M9 7V4h6v3"/>
+</svg>
+{% endblock %}
+
+{% block heading %}{% if state == "done" %}Account deleted{% else %}Delete your account{% endif %}{% endblock %}
+
+{% block content %}
+{% if error %}
+<div class="alert alert--error" role="alert"><span>{{ error }}</span></div>
+{% endif %}
+
+{% if state == "done" %}
+<div class="alert alert--success" role="status">
+  <span>Your account and its data have been deleted. The applications you used have been told, so they can remove their copy too.</span>
+</div>
+
+{% elif state == "sent" %}
+<div class="alert alert--success" role="status">
+  <span>If an account with that email exists, we've sent a link to confirm deleting it. It expires shortly, so use it soon.</span>
+</div>
+
+{% elif state == "invalid" %}
+<div class="alert alert--error" role="alert">
+  <span>This link is invalid or has expired. Ask for a new one below.</span>
+</div>
+<p class="form-switch"><a href="/account/delete">Ask for a new link</a></p>
+
+{% elif state == "signed_in" or state == "confirm" %}
+<p class="card__subtitle" style="margin-bottom:16px;">
+  This permanently deletes the account <strong>{{ email }}</strong>{% if apps %}, used to sign in to {{ apps | join(", ") }}{% endif %}.
+</p>
+<ul class="delete-list">
+  <li>Your sign-in details, two-step sign-in and passkeys are removed.</li>
+  <li>You're signed out everywhere, and the applications are told your account is gone.</li>
+  <li>This can't be undone. To use the applications again you'd create a new account.</li>
+</ul>
+<form method="post" action="{% if state == 'confirm' %}/account/delete/confirm{% else %}/account/delete{% endif %}" class="form">
+  {% if state == "confirm" %}
+  <input type="hidden" name="token" value="{{ token }}">
+  {% else %}
+  <div class="field">
+    <label for="password">Your password</label>
+    <input id="password" type="password" name="password" required autocomplete="current-password">
+  </div>
+  {% endif %}
+  <label class="checkbox-row">
+    <input type="checkbox" name="confirm" value="yes" required>
+    <span>I understand my account will be deleted permanently.</span>
+  </label>
+  <button type="submit" class="btn btn--danger btn--block">Delete my account</button>
+</form>
+{% if state == "signed_in" %}
+<p class="form-switch"><a href="/account">Back to your account</a></p>
+{% endif %}
+
+{% else %}
+<p class="card__subtitle" style="margin-bottom:20px;">
+  Enter the email you sign in with. We'll send a link to confirm deleting your account and all its data.
+</p>
+<form method="post" action="/account/delete/request" class="form" novalidate>
+  <div class="field">
+    <label for="email">Email</label>
+    <input id="email" type="email" name="email" required autofocus autocomplete="username" placeholder="you@example.com">
+  </div>
+  <button type="submit" class="btn btn--primary btn--block">Send confirmation link</button>
+</form>
+{% endif %}
+{% endblock %}

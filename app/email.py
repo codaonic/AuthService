@@ -163,3 +163,24 @@ async def send_verification_email(redis: Redis, to: str, token: str) -> bool:
         f"Confirm your email address here (expires in "
         f"{settings.email_verification_ttl_seconds // 3600} hours):\n{link}",
     )
+
+
+async def send_account_deletion_email(redis: Redis, to: str, token: str) -> bool:
+    """The link to confirm deleting an account, asked for from the web page
+    (no app needed). Best-effort, like the reset email: the page answers the
+    same whether or not the address has an account."""
+    settings = get_settings()
+    link = f"{settings.issuer.rstrip('/')}/account/delete/confirm?token={token}"
+    return await _send_or_hold(
+        redis,
+        "account_deletion",
+        to,
+        link,
+        token,
+        settings.password_reset_ttl_seconds,
+        "Confirm deleting your account",
+        f"Someone asked to delete the account for this email address.\n\n"
+        f"To delete it, open this link and confirm (expires in "
+        f"{settings.password_reset_ttl_seconds // 60} minutes):\n{link}\n\n"
+        f"If you didn't ask for this, ignore this email; nothing will change.",
+    )

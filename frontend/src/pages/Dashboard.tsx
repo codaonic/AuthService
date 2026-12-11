@@ -17,6 +17,7 @@ const STAT_META = {
 const KIND_LABELS: Record<HeldEmailLink["kind"], string> = {
   password_reset: "Password reset",
   email_verification: "Email verification",
+  account_deletion: "Account deletion",
 };
 
 // Events after which the list of unsent email links may have changed.

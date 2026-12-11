@@ -213,7 +213,7 @@ export interface AuditEvent {
 
 export interface HeldEmailLink {
   id: string;
-  kind: "password_reset" | "email_verification";
+  kind: "password_reset" | "email_verification" | "account_deletion";
   email: string;
   link: string;
   reason: "smtp_not_configured" | "smtp_failed";

@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admin.auth import get_current_admin
 from app.admin.analytics import analytics, outcome
 from app.admin.overview import attention, pulse
+from app.auth.account_deletion import hard_delete_user
 from app.audit import LIVE_CHANNEL, client_ip, log_event, record_failed_login, recent_events
 from app.auth.password_policy import check_new_password
 from app.oidc.clients import previous_secret_live
@@ -1686,19 +1687,7 @@ async def api_edit_user(
 
 
 async def _hard_delete_user(db: AsyncSession, redis: Redis, user: User) -> None:
-    """Cascade-delete all rows pointing at this user then hard-delete the user row."""
-    uid = user.id
-    for model, col in [
-        (UserRoleAssignment, UserRoleAssignment.user_id),
-        (ClientAccessGrant, ClientAccessGrant.user_id),
-        (TeamMember, TeamMember.user_id),
-        (Consent, Consent.user_id),
-        (WebAuthnCredential, WebAuthnCredential.user_id),
-    ]:
-        await db.execute(delete(model).where(col == uid))
-    await revoke_all_sessions_for_user(redis, str(uid))
-    await revoke_all_refresh_tokens_for_user(db, redis, str(uid))
-    await db.delete(user)
+    await hard_delete_user(db, redis, user)
 
 
 @router.delete("/users/{user_id}", status_code=204)
