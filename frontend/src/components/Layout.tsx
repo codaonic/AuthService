@@ -26,11 +26,11 @@ const NAV_GROUPS = [
   {
     label: "Manage",
     items: [
+      { to: "/admin/groups", label: "Groups", icon: GroupsIcon },
       { to: "/admin/clients", label: "Applications", icon: AppsIcon },
-      { to: "/admin/resources", label: "APIs & MCP servers", icon: ResourcesIcon },
       { to: "/admin/users", label: "Users", icon: UsersIcon },
-      { to: "/admin/pools", label: "Login groups", icon: GroupsIcon },
       { to: "/admin/teams", label: "Teams", icon: TeamsIcon },
+      { to: "/admin/resources", label: "APIs & MCP servers", icon: ResourcesIcon },
     ],
   },
   {

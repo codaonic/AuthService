@@ -10,7 +10,7 @@ import { AppsIcon, ChevronIcon, GroupsIcon, MailIcon, ResourcesIcon, UsersIcon }
 const STAT_META = {
   clients: { label: "Applications", hint: "Websites, apps and AI assistants people sign in to", icon: AppsIcon, accent: "#4f46e5", soft: "rgba(79, 70, 229, 0.1)", to: "/admin/clients" },
   users: { label: "Users", hint: "Everyone who can sign in", icon: UsersIcon, accent: "#16a34a", soft: "rgba(22, 163, 74, 0.1)", to: "/admin/users" },
-  pools: { label: "Login groups", hint: "Apps that share one set of accounts", icon: GroupsIcon, accent: "#d97706", soft: "rgba(217, 119, 6, 0.1)", to: "/admin/pools" },
+  pools: { label: "Groups", hint: "Products: their users and applications", icon: GroupsIcon, accent: "#d97706", soft: "rgba(217, 119, 6, 0.1)", to: "/admin/groups" },
   resources: { label: "APIs & MCP servers", hint: "What access tokens are issued for", icon: ResourcesIcon, accent: "#0891b2", soft: "rgba(8, 145, 178, 0.1)", to: "/admin/resources" },
 };
 

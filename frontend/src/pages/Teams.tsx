@@ -465,7 +465,7 @@ function ManageTeam({
                 </strong>
                 <span className="team-members__meta">
                   {m.name ? `${m.email} · ` : ""}
-                  {m.pool_name ? `${m.pool_name} login group` : `${m.client_name || m.client_id} account`}
+                  {m.pool_name ? `${m.pool_name} group` : `${m.client_name || m.client_id} account`}
                   {m.expires_at ? ` · until ${new Date(m.expires_at).toLocaleDateString()}` : ""}
                 </span>
               </div>
@@ -686,7 +686,7 @@ function AddPerson({ exclude, onAdd }: { exclude: Set<string>; onAdd: (u: AppUse
                   <div style={{ minWidth: 0 }}>
                     <strong className="team-members__name">{[u.first_name, u.last_name].filter(Boolean).join(" ") || u.email}</strong>
                     <span className="team-members__meta">
-                      {u.email} · {u.pool_name ? `${u.pool_name} login group` : `${u.client_name || u.client_id} account`}
+                      {u.email} · {u.pool_name ? `${u.pool_name} group` : `${u.client_name || u.client_id} account`}
                     </span>
                   </div>
                   <button type="button" className="btn btn--secondary" disabled={inTeam} onClick={() => onAdd(u)}>

@@ -39,7 +39,7 @@ const EVENT_LABELS: Record<string, string> = {
   user_signed_out_by_admin: "Signed out by an admin",
   client_registered: "Application registered itself",
   client_created: "Application added",
-  pool_created: "Login group created",
+  pool_created: "Group created",
   user_created: "Account added by an admin",
   client_deleted: "Application removed",
   client_enabled: "Application re-enabled",

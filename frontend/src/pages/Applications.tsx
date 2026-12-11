@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Modal } from "../components/Modal";
 import { Badge } from "../components/Badge";
 import { Menu } from "../components/Menu";
@@ -10,7 +11,7 @@ import { useToast } from "../components/ToastProvider";
 import { AppsIcon, PlusIcon } from "../components/Icons";
 import { IntegrationModal } from "../components/IntegrationModal";
 import { LinkListInput } from "../components/LinkListInput";
-import { api, ApiError, Client } from "../api";
+import { api, ApiError, Client, Pool } from "../api";
 import {
   appendLine,
   DurationUnit,
@@ -23,7 +24,7 @@ import {
 import { displayName, ManageApplication } from "./ManageApplication";
 
 type Preset = "website" | "native" | "service";
-type Sharing = "shared" | "separate";
+const NEW_GROUP = "__new__";
 
 const PRESET_DEFAULTS: Record<Preset, { clientType: string; applicationType: string; grants: string[] }> = {
   website: { clientType: "confidential", applicationType: "web", grants: ["authorization_code", "refresh_token"] },
@@ -32,8 +33,12 @@ const PRESET_DEFAULTS: Record<Preset, { clientType: string; applicationType: str
 };
 
 
-export function Applications() {
+/** All applications, or with `group`, the applications inside one group --
+ * the group page shows this under its own header. */
+export function Applications({ group }: { group?: Pool } = {}) {
   const [clients, setClients] = useState<Client[] | null>(null);
+  const [pools, setPools] = useState<Pool[] | null>(null);
+  const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [created, setCreated] = useState<Client | null>(null);
@@ -48,8 +53,9 @@ export function Applications() {
   const [preset, setPreset] = useState<Preset>("website");
   const [clientId, setClientId] = useState("");
   const [redirectUris, setRedirectUris] = useState("");
-  const [sharing, setSharing] = useState<Sharing>("shared");
-  const [sharedPool, setSharedPool] = useState("");
+  // The group the new application goes in: always set, never "none".
+  const [groupChoice, setGroupChoice] = useState(group?.name ?? params.get("group") ?? "");
+  const [newGroupName, setNewGroupName] = useState("");
   const [allowSignup, setAllowSignup] = useState(true);
   const [requireVerified, setRequireVerified] = useState(true);
   const [clientType, setClientType] = useState("confidential");
@@ -66,7 +72,25 @@ export function Applications() {
 
   useEffect(() => {
     load();
+    if (!group) api.get<Pool[]>("/pools").then(setPools);
   }, []);
+
+  // ?add=1 (from a group's page or the Dashboard) opens the form straight away.
+  useEffect(() => {
+    if (params.get("add")) {
+      setModalOpen(true);
+      params.delete("add");
+      setParams(params, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Until something is picked: the first group, or a new one if none exist.
+  useEffect(() => {
+    if (group || groupChoice || pools === null) return;
+    setGroupChoice(pools[0]?.name ?? NEW_GROUP);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pools]);
 
   // Keep the drawer in sync with the underlying row after a toggle/save.
   useEffect(() => {
@@ -74,36 +98,14 @@ export function Applications() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clients]);
 
-  // Which existing login groups are available to join, described by the
-  // app(s) already using them -- so picking one reads as "sign in with the
-  // same account as App X" instead of naming an abstract group.
-  const sharablePools = useMemo(() => {
-    if (!clients) return [];
-    const byPool = new Map<string, string[]>();
-    for (const c of clients) {
-      if (!c.pool_name) continue; // standalone clients can't be shared
-      const label = c.client_name || c.client_id;
-      byPool.set(c.pool_name, [...(byPool.get(c.pool_name) ?? []), label]);
-    }
-    return Array.from(byPool.entries()).map(([poolName, names]) => ({ poolName, label: names.join(", ") }));
-  }, [clients]);
-
-  // Default to "separate" when there's nothing yet to share with, and once
-  // apps exist, default the picker to the first one.
-  useEffect(() => {
-    if (sharablePools.length === 0) {
-      setSharing("separate");
-    } else if (!sharedPool) {
-      setSharedPool(sharablePools[0].poolName);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sharablePools]);
+  const mine = group ? clients?.filter((c) => c.pool_name === group.name) : clients;
 
   const filtered = useMemo(() => {
     if (!clients) return clients;
+    const inGroup = group ? clients.filter((c) => c.pool_name === group.name) : clients;
     const q = search.trim().toLowerCase();
-    if (!q) return clients;
-    return clients.filter(
+    if (!q) return inGroup;
+    return inGroup.filter(
       (c) => (c.client_name ?? "").toLowerCase().includes(q) || c.client_id.toLowerCase().includes(q),
     );
   }, [clients, search]);
@@ -123,8 +125,8 @@ export function Applications() {
   };
 
   const resolvedPool = () => {
-    if (sharing === "separate") return ""; // standalone — no pool
-    return sharedPool || sharablePools[0]?.poolName || "";
+    if (group) return group.name;
+    return groupChoice === NEW_GROUP ? newGroupName.trim() : groupChoice;
   };
 
   const toggleGrant = (g: string) => {
@@ -196,13 +198,18 @@ export function Applications() {
 
   return (
     <>
-      <div className="header">
-        <div className="header__title-row">
-          <span className="header__icon">
-            <AppsIcon />
-          </span>
-          <h1 className="title">Applications</h1>
-        </div>
+      <div className={group ? "section-head" : "header"}>
+        {group ? (
+          <div>
+            <h2 className="panel__title">Applications</h2>
+            <p className="subtitle">Each has its own client ID; websites and servers also get their own secret.</p>
+          </div>
+        ) : (
+          <div>
+            <h1 className="title">Applications</h1>
+            <p className="subtitle">Everything people sign in to, in every group.</p>
+          </div>
+        )}
         <div style={{ display: "flex", gap: 10 }}>
           <button
             type="button"
@@ -220,12 +227,7 @@ export function Applications() {
         </div>
       </div>
 
-      <p className="lead">
-        An <strong>application</strong> is anything that lets people log in — a website, a mobile
-        app, or an AI assistant like ChatGPT or Claude connecting to your service.
-      </p>
-
-      {clients && clients.length > 0 && (
+      {mine && mine.length > 0 && (
         <input
           type="search"
           placeholder="Search by name or client ID…"
@@ -235,7 +237,7 @@ export function Applications() {
         />
       )}
 
-      {clients?.length === 0 ? (
+      {mine?.length === 0 ? (
         <EmptyState
           icon={<AppsIcon width={20} height={20} />}
           title="No applications yet"
@@ -253,7 +255,7 @@ export function Applications() {
               <tr>
                 <th>Application</th>
                 <th>Type</th>
-                <th>Login group</th>
+                {!group && <th>Group</th>}
                 <th>Status</th>
                 <th>Signup</th>
                 <th></th>
@@ -262,13 +264,14 @@ export function Applications() {
             <tbody>
               {filtered?.length === 0 && (
                 <tr>
-                  <td colSpan={6}>No applications match "{search}".</td>
+                  <td colSpan={group ? 5 : 6}>No applications match "{search}".</td>
                 </tr>
               )}
               {filtered?.map((c) => (
                 <ClientRow
                   key={c.id}
                   client={c}
+                  showGroup={!group}
                   onManage={() => setManaging(c)}
                   onToggleSignup={() => toggleSignup(c)}
                   onDisable={() =>
@@ -303,6 +306,39 @@ export function Applications() {
         <Modal title="Add an application" wide onClose={() => setModalOpen(false)}>
           {error && <div className="alert alert--error">{error}</div>}
           <form onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+            {group ? (
+              <p className="group-note">
+                Goes in <strong>{group.name}</strong>: everyone in the group can sign in to it with their existing
+                account.
+              </p>
+            ) : (
+              <div className="field">
+                <label htmlFor="app-group">Group</label>
+                <select id="app-group" required value={groupChoice} onChange={(e) => setGroupChoice(e.target.value)}>
+                  {(pools ?? []).map((p) => (
+                    <option key={p.id} value={p.name}>
+                      {p.name}
+                    </option>
+                  ))}
+                  <option value={NEW_GROUP}>New group…</option>
+                </select>
+                {groupChoice === NEW_GROUP && (
+                  <input
+                    aria-label="New group name"
+                    required
+                    placeholder="e.g. MyApp"
+                    value={newGroupName}
+                    onChange={(e) => setNewGroupName(e.target.value)}
+                    style={{ marginTop: 8 }}
+                  />
+                )}
+                <span className="field__hint">
+                  Applications in one group share its users: one account signs in to all of them. Put your website,
+                  mobile app and anything else for the same product in the same group.
+                </span>
+              </div>
+            )}
+
             <div className="field">
               <label htmlFor="preset">What are you connecting?</label>
               <select id="preset" value={preset} onChange={(e) => applyPreset(e.target.value as Preset)}>
@@ -360,42 +396,6 @@ export function Applications() {
               </div>
             )}
 
-            <div className="field">
-              <label>Who should be able to log in?</label>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <SharingCard
-                  checked={sharing === "shared"}
-                  onSelect={() => setSharing("shared")}
-                  disabled={sharablePools.length === 0}
-                  title="Use accounts from an existing application (single sign-on)"
-                  desc={
-                    sharablePools.length > 0
-                      ? "One account works for both — picking a person's existing login, not creating a new kind of account."
-                      : "No other applications yet — add this one as separate, then new apps can share its accounts."
-                  }
-                />
-                {sharing === "shared" && sharablePools.length > 0 && (
-                  <select
-                    style={{ marginLeft: 26, maxWidth: 320 }}
-                    value={sharedPool || sharablePools[0].poolName}
-                    onChange={(e) => setSharedPool(e.target.value)}
-                  >
-                    {sharablePools.map((p) => (
-                      <option value={p.poolName} key={p.poolName}>
-                        Same accounts as: {p.label}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <SharingCard
-                  checked={sharing === "separate"}
-                  onSelect={() => setSharing("separate")}
-                  title="Keep this app's users separate"
-                  desc="Its own private list of accounts — good for an internal admin tool or a client-specific deployment."
-                />
-              </div>
-            </div>
-
             {preset !== "service" && (
               <div className="field">
                 <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14 }}>
@@ -404,7 +404,7 @@ export function Applications() {
                 </label>
                 <span className="field__hint">
                   On: anyone can sign up themselves (from this app, or any other app in the same
-                  login group). Off: only you can add users — from Manage on this app, or the
+                  group). Off: only you can add users — from Manage on this app, or the
                   Users page.
                 </span>
               </div>
@@ -568,43 +568,6 @@ export function Applications() {
   );
 }
 
-function SharingCard({
-  checked,
-  onSelect,
-  title,
-  desc,
-  disabled,
-}: {
-  checked: boolean;
-  onSelect: () => void;
-  title: string;
-  desc: string;
-  disabled?: boolean;
-}) {
-  return (
-    <label
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 3,
-        padding: "12px 14px",
-        border: `1px solid ${checked ? "var(--brand-600)" : "var(--border)"}`,
-        background: checked ? "var(--brand-soft)" : "transparent",
-        borderRadius: "var(--radius-sm)",
-        cursor: disabled ? "not-allowed" : "pointer",
-        opacity: disabled ? 0.55 : 1,
-      }}
-    >
-      <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <input type="radio" checked={checked} onChange={onSelect} disabled={disabled} />
-        <span style={{ fontWeight: 600, fontSize: 13.5 }}>{title}</span>
-      </span>
-      <span style={{ fontSize: 12.5, color: "var(--text-muted)" }}>{desc}</span>
-    </label>
-  );
-}
-
-/** What the application is, in the words used when adding one. */
 function kindOf(client: Client): string {
   if (!client.grant_types.includes("authorization_code")) return "Service";
   return client.client_type === "confidential" ? "Website" : "App or AI assistant";
@@ -612,12 +575,14 @@ function kindOf(client: Client): string {
 
 function ClientRow({
   client,
+  showGroup,
   onManage,
   onToggleSignup,
   onDisable,
   onDelete,
 }: {
   client: Client;
+  showGroup: boolean;
   onManage: () => void;
   onToggleSignup: () => void;
   onDisable: () => void;
@@ -640,7 +605,19 @@ function ClientRow({
         <CopyableId value={client.client_id} max={32} />
       </td>
       <td style={{ color: "var(--text-muted)" }}>{kindOf(client)}</td>
-      <td>{client.pool_name ?? <span style={{ color: "var(--text-muted)", fontStyle: "italic" }}>Standalone</span>}</td>
+      {showGroup && (
+        <td>
+          {client.pool_name ? (
+            <Link to={`/admin/groups/${encodeURIComponent(client.pool_name)}`} className="table-link">
+              {client.pool_name}
+            </Link>
+          ) : (
+            <span style={{ color: "var(--text-muted)" }} title="Registered itself, e.g. an AI assistant">
+              Self-registered
+            </span>
+          )}
+        </td>
+      )}
       <td>
         <Badge variant={client.enabled ? "success" : "neutral"}>{client.enabled ? "Active" : "Disabled"}</Badge>
       </td>

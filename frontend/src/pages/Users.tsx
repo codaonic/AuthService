@@ -139,7 +139,7 @@ export function Users() {
         </select>
         {pool && (
           <span className="filter-chip">
-            Login group: {pool}
+            Group: {pool}
             <button
               type="button"
               aria-label={`Stop showing only ${pool}`}
@@ -385,8 +385,8 @@ function PersonPanel({
       >
         <h3 className="sheet__section-title">{accounts.length === 1 ? "Account" : "Accounts"}</h3>
         <p className="sheet__section-lead">
-          Each account belongs to the application it was created in. In a login group it also works in
-          the group's other apps.
+          Each account belongs to a group and works in every application in it. Someone with accounts in two
+          groups has one per group.
         </p>
         {accounts.map((u) => (
           <AccountCard
@@ -570,7 +570,7 @@ function AccountCard({
         <div className="setting__text">
           <div className="setting__title">{accountApp(u)}</div>
           <div className="setting__hint">
-            {u.pool_name ? `In login group ${u.pool_name}` : "Standalone application"}.{" "}
+            {u.pool_name ? `In group ${u.pool_name}` : "Self-registered application"}.{" "}
             {u.email_verified ? "Email verified." : "Email not verified yet."}
           </div>
         </div>
@@ -749,7 +749,7 @@ function AddUserModal({ clients, onClose, onAdded }: { clients: Client[]; onClos
               </option>
             ))}
           </select>
-          <span className="field__hint">If it's in a login group, the account also works in the group's other apps.</span>
+          <span className="field__hint">The account works in every application in that application's group.</span>
         </div>
         <div className="field">
           <label htmlFor="add-email">Email</label>

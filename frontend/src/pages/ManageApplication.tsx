@@ -393,10 +393,10 @@ function Summary({
       .map(displayName);
     facts.push({
       text: !client.pool_name
-        ? "Has its own accounts"
+        ? "Self-registered, not in a group"
         : others.length
-          ? `Shares accounts with ${others.join(", ")}`
-          : `In login group ${client.pool_name}, no other apps yet`,
+          ? `In ${client.pool_name}, with ${others.join(", ")}`
+          : `In ${client.pool_name}, the only application so far`,
       section: "people",
     });
     if (client.restrict_access) facts.push({ text: "Only people you choose can log in", section: "people" });
@@ -595,7 +595,7 @@ function SignInSection({
         hint={
           client.allow_signup
             ? client.pool_name
-              ? `On: anyone can sign up from this app's login page. Their account works in every app in the ${client.pool_name} login group.`
+              ? `On: anyone can sign up from this app's login page. Their account works in every application in ${client.pool_name}.`
               : "On: anyone can sign up from this app's login page."
             : "Off: the login page has no signup link. You add accounts under People & access, or on the Users page."
         }
@@ -694,12 +694,9 @@ function SignupTeamField({ value, onChange }: { value: string; onChange: (v: str
   );
 }
 
-const OWN_ACCOUNTS = "";
-const NEW_GROUP = "\u0000new";
 
 function PeopleSection({
   client,
-  allClients,
   flip,
   flipping,
   onChanged,
@@ -714,7 +711,7 @@ function PeopleSection({
 }) {
   const { show } = useToast();
   const [pools, setPools] = useState<Pool[]>([]);
-  const [groupChoice, setGroupChoice] = useState(client.pool_name ?? OWN_ACCOUNTS);
+  const [groupChoice, setGroupChoice] = useState(client.pool_name ?? "");
   const [grants, setGrants] = useState<AccessGrant[] | null>(null);
   // Teams that let their members in here, as well as the people listed one by one.
   const [teamsWithAccess, setTeamsWithAccess] = useState<Team[]>([]);
@@ -732,7 +729,7 @@ function PeopleSection({
     api.get<Pool[]>("/pools").then(setPools);
   }, []);
 
-  useEffect(() => setGroupChoice(client.pool_name ?? OWN_ACCOUNTS), [client.pool_name]);
+  useEffect(() => setGroupChoice(client.pool_name ?? ""), [client.pool_name]);
 
   const teamAccess = async (team: Team, on: boolean) => {
     setBusy(true);
@@ -770,32 +767,23 @@ function PeopleSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client.restrict_access, client.client_id, client.pool_name]);
 
-  // Each login group, described by the apps already in it.
-  const groupLabel = (name: string) => {
-    const members = allClients.filter((c) => c.pool_name === name && c.id !== client.id).map(displayName);
-    return members.length ? `${name}: same accounts as ${members.join(", ")}` : `${name} (no other apps yet)`;
-  };
-  const newGroupName = pools.some((p) => p.name === client.client_id) ? null : client.client_id;
-  const groupChanged = groupChoice !== (client.pool_name ?? OWN_ACCOUNTS);
+  const groupChanged = !!groupChoice && groupChoice !== (client.pool_name ?? "");
 
   const applyGroup = () => {
-    const target = groupChoice === NEW_GROUP ? newGroupName : groupChoice;
-    const leaving = client.pool_name;
+    const target = groupChoice;
     confirm({
-      title: target ? `Move ${displayName(client)} into ${target}?` : `Give ${displayName(client)} its own accounts?`,
-      description: target
-        ? `People with an account in any app of ${target} will be able to log in here with the same email and password, and this app's users will be able to log in to those apps. Check that no one has two accounts with the same email across these apps first.`
-        : `Only the accounts created through ${displayName(client)} will be able to log in. Users of the other apps in ${leaving} won't be able to anymore. Its own users keep their accounts.`,
-      confirmLabel: target ? "Move" : "Use its own accounts",
+      title: `Move ${displayName(client)} to ${target}?`,
+      description: `People in ${target} will be able to sign in here with their existing account, and this application's users join ${target}.${
+        client.pool_name ? ` People in ${client.pool_name} can no longer sign in to it and are signed out of it.` : ""
+      } If someone has an account with the same email in both, you'll be asked to sort that out first.`,
+      confirmLabel: "Move",
       onConfirm: async () => {
         try {
-          if (groupChoice === NEW_GROUP && target) await api.post("/pools", { name: target });
-          if (target) await api.post(`/pools/${encodeURIComponent(target)}/assign-client`, { client_id: client.client_id });
-          else if (leaving) await api.post(`/pools/${encodeURIComponent(leaving)}/remove-client`, { client_id: client.client_id });
+          await api.post(`/pools/${encodeURIComponent(target)}/assign-client`, { client_id: client.client_id });
           await onChanged();
-          show(target ? `${displayName(client)} now uses ${target}'s accounts` : `${displayName(client)} now has its own accounts`);
+          show(`${displayName(client)} moved to ${target}`);
         } catch (err) {
-          show(err instanceof ApiError ? err.message : "Couldn't change the login group");
+          show(err instanceof ApiError ? err.message : "Couldn't move it", "error");
         }
       },
     });
@@ -830,51 +818,29 @@ function PeopleSection({
       <SectionHeading title="People & access" />
 
       <SettingRow
-        title="Whose accounts can log in"
-        hint="Apps in the same login group share accounts: one email and password works in all of them."
+        title="Group"
+        hint="Applications in one group share its users: one account signs in to all of them."
       >
-        <div className="choice-list">
-          <label className={`choice${groupChoice === OWN_ACCOUNTS ? " is-selected" : ""}`}>
-            <input type="radio" name="login-group" checked={groupChoice === OWN_ACCOUNTS} onChange={() => setGroupChoice(OWN_ACCOUNTS)} />
-            <span>
-              <strong>Only this app's own accounts</strong>
-              <span>Good for an internal admin tool or a client-specific deployment.</span>
-            </span>
-          </label>
-          <label className={`choice${groupChoice !== OWN_ACCOUNTS ? " is-selected" : ""}`}>
-            <input
-              type="radio"
-              name="login-group"
-              checked={groupChoice !== OWN_ACCOUNTS}
-              disabled={pools.length === 0 && !newGroupName}
-              onChange={() => setGroupChoice(client.pool_name ?? pools[0]?.name ?? NEW_GROUP)}
-            />
-            <span>
-              <strong>Share accounts with other apps</strong>
-              <span>Single sign-on: people use the account they already have.</span>
-            </span>
-          </label>
-          {groupChoice !== OWN_ACCOUNTS && (
-            <select aria-label="Login group" value={groupChoice} onChange={(e) => setGroupChoice(e.target.value)}>
-              {pools.map((p) => (
-                <option key={p.id} value={p.name}>
-                  {groupLabel(p.name)}
-                </option>
-              ))}
-              {newGroupName && <option value={NEW_GROUP}>New login group "{newGroupName}", other apps can join it later</option>}
-            </select>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <select aria-label="Group" value={groupChoice} onChange={(e) => setGroupChoice(e.target.value)} style={{ minWidth: 220 }}>
+            {!client.pool_name && <option value="">Not in a group (self-registered)</option>}
+            {pools.map((p) => (
+              <option key={p.id} value={p.name}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          {groupChanged && (
+            <>
+              <button type="button" className="btn btn--primary" onClick={applyGroup}>
+                Move
+              </button>
+              <button type="button" className="btn btn--ghost" onClick={() => setGroupChoice(client.pool_name ?? "")}>
+                Cancel
+              </button>
+            </>
           )}
         </div>
-        {groupChanged && (
-          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-            <button type="button" className="btn btn--primary" onClick={applyGroup}>
-              Change login group
-            </button>
-            <button type="button" className="btn btn--ghost" onClick={() => setGroupChoice(client.pool_name ?? OWN_ACCOUNTS)}>
-              Cancel
-            </button>
-          </div>
-        )}
       </SettingRow>
 
       <SettingRow

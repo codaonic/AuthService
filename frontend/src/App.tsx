@@ -9,7 +9,7 @@ import { Applications } from "./pages/Applications";
 import { Resources } from "./pages/Resources";
 import { Users } from "./pages/Users";
 import { Teams } from "./pages/Teams";
-import { LoginGroups } from "./pages/LoginGroups";
+import { GroupPage, Groups } from "./pages/Groups";
 import { AuditLog } from "./pages/AuditLog";
 import { Analytics } from "./pages/Analytics";
 import { Account } from "./pages/Account";
@@ -86,15 +86,26 @@ function AppRoutes() {
         }
       />
       <Route
-        path="/admin/pools"
+        path="/admin/groups"
         element={
           <RequireAdmin>
             <Layout>
-              <LoginGroups />
+              <Groups />
             </Layout>
           </RequireAdmin>
         }
       />
+      <Route
+        path="/admin/groups/:name"
+        element={
+          <RequireAdmin>
+            <Layout>
+              <GroupPage />
+            </Layout>
+          </RequireAdmin>
+        }
+      />
+      <Route path="/admin/pools" element={<Navigate to="/admin/groups" replace />} />
       <Route
         path="/admin/teams"
         element={
