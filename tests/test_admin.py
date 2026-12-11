@@ -189,6 +189,7 @@ async def test_create_client_with_branding(client, db_session):
         json={
             "client_id": "acme-branded",
             "client_type": "public",
+            "user_pool": "acme",
             "redirect_uris": "https://acme.example.com/cb",
             "logo_url": "https://acme.example.com/logo.png",
             "brand_color": "#1d4ed8",

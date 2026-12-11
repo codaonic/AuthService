@@ -398,7 +398,7 @@ async def test_admin_saves_a_local_network_site_and_sees_where_embedding_works(c
     await client.post("/admin/api/login", json={"email": "admin@example.com", "password": "admin-password!"})
     created = await client.post(
         "/admin/api/clients",
-        json={"client_id": "vender-app-c", "client_type": "public", "redirect_uris": "http://192.168.100.175:8082/"},
+        json={"client_id": "vender-app-c", "client_type": "public", "redirect_uris": "http://192.168.100.175:8082/", "user_pool": "vendors"},
     )
     assert created.json()["embed_allowed_origins"] == ["http://192.168.100.175:8082"]
 

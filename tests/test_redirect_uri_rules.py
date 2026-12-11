@@ -92,13 +92,13 @@ async def test_admin_console_refuses_bad_uris(client, db_session):
 
     resp = await client.post(
         "/admin/api/clients",
-        json={"client_id": "shop", "client_type": "public", "redirect_uris": "https://shop.example.com/cb\njavascript:alert(1)"},
+        json={"client_id": "shop", "client_type": "public", "user_pool": "shop", "redirect_uris": "https://shop.example.com/cb\njavascript:alert(1)"},
     )
     assert resp.status_code == 400 and "javascript:" in resp.json()["detail"]
 
     resp = await client.post(
         "/admin/api/clients",
-        json={"client_id": "shop", "client_type": "public", "redirect_uris": "https://shop.example.com/cb"},
+        json={"client_id": "shop", "client_type": "public", "user_pool": "shop", "redirect_uris": "https://shop.example.com/cb"},
     )
     assert resp.status_code == 201
 

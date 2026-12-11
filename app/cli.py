@@ -37,11 +37,11 @@ async def register_client(args: argparse.Namespace) -> None:
             print(f"error: client '{args.client_id}' already exists", file=sys.stderr)
             raise SystemExit(1)
 
-        pool = await get_or_create_pool(db, args.user_pool) if args.user_pool else None
+        pool = await get_or_create_pool(db, args.user_pool)
 
         db.add(
             Client(
-                user_pool_id=pool.id if pool else None,
+                user_pool_id=pool.id,
                 client_id=args.client_id,
                 client_secret_hash=hash_password(client_secret) if client_secret else None,
                 client_type=args.type,
@@ -58,8 +58,7 @@ async def register_client(args: argparse.Namespace) -> None:
         )
         await db.commit()
 
-    pool_str = f" in pool '{args.user_pool}'" if args.user_pool else " (standalone, no pool)"
-    print(f"registered client '{args.client_id}' ({args.type}){pool_str}")
+    print(f"registered client '{args.client_id}' ({args.type}) in group '{args.user_pool}'")
     if client_secret:
         print(f"client_secret: {client_secret}")
         print("store this now -- it is not saved anywhere in retrievable form")
@@ -120,7 +119,7 @@ async def list_clients(_args: argparse.Namespace) -> None:
             select(Client, UserPool.name).outerjoin(UserPool, Client.user_pool_id == UserPool.id)
         )
         for client, pool_name in result.all():
-            pool_str = f"pool={pool_name}" if pool_name else "standalone"
+            pool_str = f"group={pool_name}" if pool_name else "no group (self-registered)"
             print(f"{client.client_id}\t{client.client_type}\t{client.registration_method}\t{pool_str}")
 
 
@@ -187,12 +186,13 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--group",
         "--user-pool",
-        default=None,
+        dest="user_pool",
+        required=True,
         help=(
-            "Assign this client to a named login group (created if it doesn't exist). "
-            "Clients sharing a pool share one set of users. Leave blank for a standalone "
-            "client with its own isolated users."
+            "The group this client belongs to (created if it doesn't exist). Every client "
+            "in a group shares the group's users: one account signs in to all of them."
         ),
     )
     p.set_defaults(func=register_client)

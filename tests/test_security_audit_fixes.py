@@ -341,7 +341,7 @@ async def test_unknown_client_type_fails_closed(client, db_session):
 )
 async def test_admin_create_client_validates_type_grants_and_id(client, db_session, body):
     await _admin_logged_in(client, db_session)
-    resp = await client.post("/admin/api/clients", json={"redirect_uris": REDIRECT_URI, **body})
+    resp = await client.post("/admin/api/clients", json={"redirect_uris": REDIRECT_URI, "user_pool": "default", **body})
     assert resp.status_code in (400, 422), resp.text
 
 
@@ -350,7 +350,13 @@ async def test_admin_can_still_create_a_confidential_service_client(client, db_s
     await _admin_logged_in(client, db_session)
     resp = await client.post(
         "/admin/api/clients",
-        json={"client_id": "svc", "client_type": "confidential", "grant_types": ["client_credentials"], "application_type": "service"},
+        json={
+            "client_id": "svc",
+            "client_type": "confidential",
+            "grant_types": ["client_credentials"],
+            "application_type": "service",
+            "user_pool": "default",
+        },
     )
     assert resp.status_code == 201, resp.text
     assert resp.json()["client_secret"]

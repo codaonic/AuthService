@@ -171,7 +171,7 @@ async def _login_admin(client, db_session):
 @pytest.mark.asyncio
 async def test_apps_added_from_the_console_require_it_by_default(client, db_session):
     await _login_admin(client, db_session)
-    body = {"client_id": "shop", "client_type": "public", "redirect_uris": REDIRECT_URI}
+    body = {"client_id": "shop", "client_type": "public", "redirect_uris": REDIRECT_URI, "user_pool": "shop"}
     assert (await client.post("/admin/api/clients", json=body)).json()["require_verified_email"] is True
 
     optional = {**body, "client_id": "blog", "require_verified_email": False}

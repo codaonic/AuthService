@@ -539,18 +539,18 @@ async def api_delete_pool(
     pool = result.scalar_one_or_none()
     if pool is None:
         raise HTTPException(404)
-    # Detach all clients from this pool (make them standalone) rather than
-    # deleting them -- the pool is just a grouping, not a container.
-    detached = (await db.execute(select(Client).where(Client.user_pool_id == pool.id))).scalars().all()
-    for client in detached:
-        client.user_pool_id = None
+    # The group holds its applications and, through them, its users:
+    # those are moved or removed first, deliberately, never orphaned here.
+    apps = await db.scalar(select(func.count()).select_from(Client).where(Client.user_pool_id == pool.id))
+    if apps:
+        raise HTTPException(
+            409,
+            f"{name} still has {apps} application{'' if apps == 1 else 's'}. "
+            "Move them to another group or remove them first.",
+        )
     await db.delete(pool)
     await db.commit()
     log_event("pool_deleted", pool_name=name, admin_id=str(admin.id))
-    from app.auth.enforce import enforce_app
-
-    for client in detached:
-        await enforce_app(db, redis, client.client_id)
 
 
 @router.post("/pools/{name}/assign-client", status_code=200)
@@ -559,8 +559,9 @@ async def api_pool_assign_client(
     body: dict,
     admin: AdminUser = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ):
-    """Assign an application to this login group (sets client.user_pool_id)."""
+    """Put an application in this group, or move it here from another one."""
     pool = (await db.execute(select(UserPool).where(UserPool.name == name))).scalar_one_or_none()
     if pool is None:
         raise HTTPException(404, "unknown_pool")
@@ -570,6 +571,7 @@ async def api_pool_assign_client(
     client = (await db.execute(select(Client).where(Client.client_id == client_id))).scalar_one_or_none()
     if client is None:
         raise HTTPException(404, "unknown_client")
+    moving = client.user_pool_id is not None and client.user_pool_id != pool.id
     if client.user_pool_id != pool.id:
         clashes = await emails_clashing_on_join(db, client, pool.id)
         if clashes:
@@ -583,33 +585,20 @@ async def api_pool_assign_client(
     client.user_pool_id = pool.id
     await db.commit()
     log_event("client_assigned_to_pool", client_id=client_id, pool_name=name, admin_id=str(admin.id))
+    if moving:
+        # People of the old group can't use it any more: signed out now.
+        from app.auth.enforce import enforce_app
+
+        await enforce_app(db, redis, client_id)
     return {"ok": True}
 
 
 @router.post("/pools/{name}/remove-client", status_code=200)
-async def api_pool_remove_client(
-    name: str,
-    body: dict,
-    admin: AdminUser = Depends(require_admin),
-    db: AsyncSession = Depends(get_db),
-    redis: Redis = Depends(get_redis),
-):
-    """Remove an application from this login group (makes it standalone)."""
-    pool = (await db.execute(select(UserPool).where(UserPool.name == name))).scalar_one_or_none()
-    if pool is None:
-        raise HTTPException(404, "unknown_pool")
-    client_id = body.get("client_id", "").strip()
-    client = (await db.execute(select(Client).where(Client.client_id == client_id))).scalar_one_or_none()
-    if client is None:
-        raise HTTPException(404, "unknown_client")
-    client.user_pool_id = None
-    await db.commit()
-    log_event("client_removed_from_pool", client_id=client_id, pool_name=name, admin_id=str(admin.id))
-    # People from the group's other apps can't use it any more: signed out now.
-    from app.auth.enforce import enforce_app
-
-    await enforce_app(db, redis, client_id)
-    return {"ok": True}
+async def api_pool_remove_client(name: str, body: dict, admin: AdminUser = Depends(require_admin)):
+    """An application always belongs to a group; it can only be moved."""
+    raise HTTPException(
+        400, "An application must belong to a group. Move it to another group instead."
+    )
 
 
 # --- Maintenance ---
@@ -620,7 +609,7 @@ async def api_cleanup_empty_pools(
     admin: AdminUser = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    """Remove all pools that have no applications. Clients are detached (made standalone).
+    """Remove every group that has no applications.
     Safe to call multiple times — idempotent.
     """
     empty_pools = (
@@ -867,12 +856,15 @@ async def api_create_client(
     else:
         session_ttl = _validated_session_ttl(body.session_ttl_seconds)
 
+    if not body.user_pool.strip():
+        # Every application belongs to a group: its users are the group's.
+        raise HTTPException(400, "Choose the group this application belongs to")
     is_public = body.client_type == "public"
     client_secret = None if is_public else secrets.token_urlsafe(32)
-    pool = await get_or_create_pool(db, body.user_pool.strip()) if body.user_pool.strip() else None
+    pool = await get_or_create_pool(db, body.user_pool.strip())
 
     client = Client(
-        user_pool_id=pool.id if pool else None,
+        user_pool_id=pool.id,
         client_id=body.client_id,
         client_name=body.client_name.strip() or None,
         client_secret_hash=await hash_password_async(client_secret) if client_secret else None,
@@ -997,20 +989,9 @@ async def api_delete_client(
     for u in (await db.execute(select(User).where(User.client_id == client_id))).scalars().all():
         await _hard_delete_user(db, redis, u)
 
-    pool_id = client.user_pool_id
+    # The group stays, even when this was its last application: it is
+    # created first and holds the applications, not the other way round.
     await db.delete(client)
-    await db.flush()
-
-    # If this was the last application in the pool, delete the empty pool.
-    if pool_id is not None:
-        remaining = await db.scalar(
-            select(func.count()).select_from(Client).where(Client.user_pool_id == pool_id)
-        )
-        if not remaining:
-            pool = await db.get(UserPool, pool_id)
-            if pool:
-                await db.delete(pool)
-
     await db.commit()
     log_event("client_deleted", client_id=client_id, admin_id=str(admin.id))
 
