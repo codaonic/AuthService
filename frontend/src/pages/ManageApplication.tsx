@@ -4,6 +4,7 @@ import { Modal } from "../components/Modal";
 import { Badge } from "../components/Badge";
 import { Switch } from "../components/Switch";
 import { CopyableId } from "../components/CopyableId";
+import { Credentials } from "../components/Credentials";
 import { PasswordInput } from "../components/PasswordInput";
 import { LinkListInput } from "../components/LinkListInput";
 import { CloseIcon } from "../components/Icons";
@@ -289,7 +290,11 @@ export function ManageApplication({
               )}
 
               {current === "general" && (
-                <GeneralSection client={client} draft={draft} set={set} editable={editable} />
+                <>
+                  <SectionHeading title="Credentials" />
+                  <Credentials client={client} />
+                  <GeneralSection client={client} draft={draft} set={set} editable={editable} />
+                </>
               )}
               {current === "signin" && (
                 <SignInSection client={client} draft={draft} set={set} flip={flip} flipping={flipping} confirm={confirm} />

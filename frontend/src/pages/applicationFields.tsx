@@ -116,17 +116,26 @@ export function EmbedOriginsField({ value, onChange }: { value: string; onChange
   );
 }
 
-const QUICK_REDIRECTS = [
-  { label: "localhost:5173", uri: "http://localhost:5173/callback" },
-  { label: "127.0.0.1:8080", uri: "http://127.0.0.1:8080/callback" },
-  { label: "VS Code", uri: "vscode://callback" },
-];
+// One-click redirect URIs. Mobile: a private-use scheme in reverse-domain
+// form (RFC 8252 7.1), or an https App Link / Universal Link (7.2), which
+// only your app can receive. Replace the example domain with your own.
+const QUICK_REDIRECTS = {
+  mobile: [
+    { label: "App scheme", uri: "com.example.myapp:/oauth2redirect" },
+    { label: "App Link / Universal Link", uri: "https://myapp.example.com/oauth2redirect" },
+  ],
+  tool: [
+    { label: "localhost:5173", uri: "http://localhost:5173/callback" },
+    { label: "127.0.0.1:8080", uri: "http://127.0.0.1:8080/callback" },
+    { label: "VS Code", uri: "vscode://callback" },
+  ],
+};
 
 /** One-click redirect URIs for apps on a device (mobile, CLI, AI assistant). */
-export function QuickRedirects({ onAdd }: { onAdd: (uri: string) => void }) {
+export function QuickRedirects({ kind = "tool", onAdd }: { kind?: "mobile" | "tool"; onAdd: (uri: string) => void }) {
   return (
     <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
-      {QUICK_REDIRECTS.map((q) => (
+      {QUICK_REDIRECTS[kind].map((q) => (
         <button
           key={q.uri}
           type="button"

@@ -4110,3 +4110,22 @@ a.attention__item:hover { background: var(--surface-2); }
 @media (max-width: 900px) {
   .steps { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* --- Credentials: the same block for every kind of application --- */
+.credentials {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 10px 16px;
+  margin: 8px 0 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  font-size: 13px;
+}
+.credentials dt { color: var(--text-muted); font-weight: 550; }
+.credentials dd { margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.credentials__note { color: var(--text-muted); line-height: 1.45; }
+.credentials__warn { color: var(--warning-fg); font-size: 12px; font-weight: 550; }
+.credentials__list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.credentials code { font-family: var(--font-mono); font-size: 12px; word-break: break-all; }

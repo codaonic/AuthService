@@ -10,6 +10,7 @@ import { useConfirmDialog } from "../components/ConfirmDialog";
 import { useToast } from "../components/ToastProvider";
 import { AppsIcon, PlusIcon } from "../components/Icons";
 import { IntegrationModal } from "../components/IntegrationModal";
+import { Credentials } from "../components/Credentials";
 import { LinkListInput } from "../components/LinkListInput";
 import { api, ApiError, Client, Pool } from "../api";
 import {
@@ -23,12 +24,48 @@ import {
 } from "./applicationFields";
 import { displayName, ManageApplication } from "./ManageApplication";
 
-type Preset = "website" | "native" | "service";
+type Preset = "website" | "mobile" | "browser" | "assistant" | "service";
 const NEW_GROUP = "__new__";
+
+/** How each kind of application signs in, shown under the choice. Every kind
+ * uses the same flow (authorization code + PKCE); what differs is whether it
+ * can keep a client secret -- only code running on your own server can. */
+const PRESET_INFO: Record<Preset, { label: string; how: string; secret: boolean }> = {
+  website: {
+    label: "Website with its own server (Next.js, Django, Laravel, Express…)",
+    how: "Signs in through the browser; your server exchanges the code using the client ID and client secret.",
+    secret: true,
+  },
+  mobile: {
+    label: "Mobile app (Android, iOS, Flutter, React Native)",
+    how:
+      "Opens sign-in in the system browser (Custom Tabs / ASWebAuthenticationSession) and returns to the app through its redirect. " +
+      "No secret: anything inside an app can be extracted, so it proves itself with PKCE instead. " +
+      "This is the standard for native apps (RFC 8252) and what Google Play and the App Store expect.",
+    secret: false,
+  },
+  browser: {
+    label: "Browser-only app with no server (React, Vue, Angular)",
+    how: "Signs in through the browser with PKCE. No secret: code in a web page is public.",
+    secret: false,
+  },
+  assistant: {
+    label: "AI assistant, CLI or desktop tool (ChatGPT, Claude, an MCP client)",
+    how: "Signs in through the browser with PKCE and returns to a local or app address. No secret.",
+    secret: false,
+  },
+  service: {
+    label: "Server-to-server: a backend calling your API, no person signs in",
+    how: "Gets tokens with its client ID and client secret (client credentials).",
+    secret: true,
+  },
+};
 
 const PRESET_DEFAULTS: Record<Preset, { clientType: string; applicationType: string; grants: string[] }> = {
   website: { clientType: "confidential", applicationType: "web", grants: ["authorization_code", "refresh_token"] },
-  native: { clientType: "public", applicationType: "native", grants: ["authorization_code", "refresh_token"] },
+  mobile: { clientType: "public", applicationType: "native", grants: ["authorization_code", "refresh_token"] },
+  browser: { clientType: "public", applicationType: "web", grants: ["authorization_code", "refresh_token"] },
+  assistant: { clientType: "public", applicationType: "native", grants: ["authorization_code", "refresh_token"] },
   service: { clientType: "confidential", applicationType: "service", grants: ["client_credentials"] },
 };
 
@@ -342,27 +379,17 @@ export function Applications({ group }: { group?: Pool } = {}) {
             <div className="field">
               <label htmlFor="preset">What are you connecting?</label>
               <select id="preset" value={preset} onChange={(e) => applyPreset(e.target.value as Preset)}>
-                <option value="website">Website or backend app</option>
-                <option value="native">Mobile app, CLI tool, or AI assistant (e.g. ChatGPT, an MCP client)</option>
-                <option value="service">Machine-to-machine service — no human ever logs in</option>
+                {(Object.keys(PRESET_INFO) as Preset[]).map((p) => (
+                  <option key={p} value={p}>
+                    {PRESET_INFO[p].label}
+                  </option>
+                ))}
               </select>
+              <span className="field__hint">
+                {PRESET_INFO[preset].how} You get a client ID{PRESET_INFO[preset].secret ? " and a client secret" : ""}.
+              </span>
             </div>
 
-            {preset === "native" && (
-              <div
-                style={{
-                  padding: "10px 14px",
-                  background: "var(--info-bg)",
-                  color: "var(--info-fg)",
-                  borderRadius: "var(--radius-sm)",
-                  fontSize: 12.5,
-                  marginTop: -8,
-                }}
-              >
-                <strong>AI Assistants & MCP Clients:</strong> Public clients use Authorization Code + PKCE (S256).
-                No secret is required or stored. Once created, you will get ready-to-copy configs for Claude Desktop and Cursor.
-              </div>
-            )}
 
             <div className="field">
               <label htmlFor="client_id">Give it a name</label>
@@ -382,8 +409,8 @@ export function Applications({ group }: { group?: Pool } = {}) {
                   <label htmlFor="redirect_uris">
                     Where should we send people back to after login?
                   </label>
-                  {preset === "native" && (
-                    <QuickRedirects onAdd={(uri) => setRedirectUris((prev) => appendLine(prev, uri))} />
+                  {(preset === "mobile" || preset === "assistant") && (
+                    <QuickRedirects kind={preset === "mobile" ? "mobile" : "tool"} onAdd={(uri) => setRedirectUris((prev) => appendLine(prev, uri))} />
                   )}
                 </div>
                 <LinkListInput
@@ -505,17 +532,7 @@ export function Applications({ group }: { group?: Pool } = {}) {
           <p className="field__hint" style={{ marginTop: -8 }}>
             <strong>{created.client_name || created.client_id}</strong> was added.
           </p>
-          <div className="field">
-            <label>Client ID</label>
-            <input readOnly value={created.client_id} onFocus={(e) => e.currentTarget.select()} />
-          </div>
-          {created.client_secret && (
-            <div className="field">
-              <label>Client secret</label>
-              <input readOnly value={created.client_secret} onFocus={(e) => e.currentTarget.select()} />
-              <span className="field__hint">Shown once — copy it now, it can't be recovered later.</span>
-            </div>
-          )}
+          <Credentials client={created} secret={created.client_secret} />
           <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
             <button
               type="button"
